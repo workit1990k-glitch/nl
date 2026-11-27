@@ -242,7 +242,7 @@ async function fetchChapterContent(chapterUrl) {
   const html = await fetchRawHTML(chapterUrl);
   const doc  = new DOMParser().parseFromString(html, 'text/html');
 
-  const title = doc.querySelector('.page-content h3')?.textContent?.trim() || 'Untitled Chapter';
+  const title = doc.querySelector('.page-content h2')?.textContent?.trim() || 'Untitled Chapter';
 
   const paragraphs = [...doc.querySelectorAll('.page-content p')]
     .filter(p => 
