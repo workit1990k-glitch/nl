@@ -44,7 +44,7 @@
     <div class="button-group">
       <button id="fetchMetadataBtn">Fetch Metadata</button>
       <button id="fetchNovelBtn" disabled>Fetch Novel</button>
-      <button id="fetchChaptersBtn" disabled>Fetch Chapters</button>
+      <button id="fetchChaptersBtn">Fetch Chapters</button>
       <button id="retryBatchBtn" disabled>Retry Failed Batch</button>
       <button id="downloadBtn" disabled>Download as JSON</button>
       <button id="saveToJsonBtn" disabled>Save JSON</button> 
@@ -277,7 +277,6 @@ async function fetchNovel() {
 
   try {
     fetchNovelBtn.disabled = true;
-    fetchChaptersBtn.disabled = true;
     progressContainer.style.display = 'block';
 
     // Slice the chapter list to the selected range
@@ -340,7 +339,6 @@ async function fetchNovel() {
     
     // Disable Fetch Novel button since it's done
     fetchNovelBtn.disabled = true;
-    fetchChaptersBtn.disabled = true; // Chapters already fetched
 
   } catch (err) {
     log(`Error during novel fetch: ${err.message}`, 'red');
@@ -374,7 +372,6 @@ async function fetchChapters() {
   }
 
   try {
-    fetchChaptersBtn.disabled = true;
     progressContainer.style.display = 'block';
 
     const startIndex = selectedStart - 1;
