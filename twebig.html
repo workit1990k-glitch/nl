@@ -20,7 +20,7 @@
     .button-group{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
   </style>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-     
+
 </head>
 <body>
   <div class="container">
@@ -44,14 +44,14 @@
     <div class="button-group">
       <button id="fetchMetadataBtn">Fetch Metadata</button>
       <button id="fetchNovelBtn" disabled>Fetch Novel</button>
-      <button id="fetchChaptersBtn">Fetch Chapters</button>
+      <button id="fetchChaptersBtn" disabled>Fetch Chapters</button>
       <button id="retryBatchBtn" disabled>Retry Failed Batch</button>
       <button id="downloadBtn" disabled>Download as JSON</button>
       <button id="saveToJsonBtn" disabled>Save JSON</button> 
       <button id="editMetadataBtn" disabled>Edit Metadata</button>
       <button id="saveMetadataBtn">Save Metadata</button>
     </div>
-    
+
     <div class="progress-container" id="progressContainer">
       <div class="status" id="statusText">Processing...</div>
       <progress id="progressBar" value="0" max="100"></progress>
@@ -92,7 +92,7 @@
 let selectedStart = 1;
 let selectedEnd = 0; 
 let isNovelPrefetched = false; // Track if Fetch Novel has been run
-    
+
     // ---- config ----
     const WORKER_URL = 'https://curly-pond-9050.yuush.workers.dev';
 
@@ -100,12 +100,12 @@ let isNovelPrefetched = false; // Track if Fetch Novel has been run
    function log(msg, color = '') {
   const messageElement = document.createElement('div');
   messageElement.textContent = msg;
-  
+
   if (color) {
     messageElement.style.color = color;
     messageElement.style.fontWeight = 'bold';
   }
-  
+
   consoleOutput.appendChild(messageElement);
   consoleOutput.scrollTop = consoleOutput.scrollHeight;
 }
@@ -150,7 +150,7 @@ const status = doc.querySelector('.n-text p .lz')?.textContent.trim()
 const Url = doc.querySelector('.n-text a.bauthor')?.getAttribute('href') || null;
 const authorUrl = Url ? new URL(Url, url).href : null;
 
-    
+
     // Extract genres/tags
     const genres = Array.from(doc.querySelectorAll('.tags em a')).map(a => a.textContent.trim());
 
@@ -236,7 +236,7 @@ document.getElementById('rangeHint').textContent = `Total chapters: ${lastNumber
   selectedEnd = end;
   log(`Chapter range set to ${selectedStart}–${selectedEnd}`, 'green');
 });
-    
+
     // ---- fetch chapter content (browser-side) ----
 async function fetchChapterContent(chapterUrl) {
   const html = await fetchRawHTML(chapterUrl);
@@ -277,6 +277,7 @@ async function fetchNovel() {
 
   try {
     fetchNovelBtn.disabled = true;
+    fetchChaptersBtn.disabled = true;
     progressContainer.style.display = 'block';
 
     // Slice the chapter list to the selected range
@@ -320,7 +321,7 @@ async function fetchNovel() {
 
       // Wait for this batch to complete
       await Promise.all(batchPromises);
-      
+
       // If not the last batch, wait 2 seconds
       if (i + batchSize < total) {
         statusText.textContent = `Waiting ${delayMs/1000}s before next batch... (${fetched}/${total})`;
@@ -330,15 +331,16 @@ async function fetchNovel() {
 
     isNovelPrefetched = true;
     log(`✅ Successfully prefetched ${fetched}/${total} chapters!`, 'green');
-    
+
     // Enable buttons that rely on chapter content
     downloadBtn.disabled = false;
     saveToJsonBtn.disabled = false;
     createEpubBtn.disabled = false;
     checkTranslationBtn.disabled = false;
-    
+
     // Disable Fetch Novel button since it's done
     fetchNovelBtn.disabled = true;
+    fetchChaptersBtn.disabled = true; // Chapters already fetched
 
   } catch (err) {
     log(`Error during novel fetch: ${err.message}`, 'red');
@@ -347,6 +349,7 @@ async function fetchNovel() {
     fetchNovelBtn.disabled = false;
     // Only re-enable fetchChaptersBtn if novel wasn't fully prefetched
     if (!isNovelPrefetched) {
+      fetchChaptersBtn.disabled = false;
     }
   }
 }
@@ -372,6 +375,7 @@ async function fetchChapters() {
   }
 
   try {
+    fetchChaptersBtn.disabled = true;
     progressContainer.style.display = 'block';
 
     const startIndex = selectedStart - 1;
@@ -445,13 +449,13 @@ async function refetchFailedChapters() {
   }
 }
     document.getElementById('refetchFailedBtn').addEventListener('click', refetchFailedChapters);
-    
+
 // ---- Save Metadata ----
 async function saveMetadata() {
   try {
     progressContainer.style.display = 'block';
     statusText.textContent = 'Saving metadata...';
-    
+
     const metadata = novelData.metadata;
     if (!metadata) {
       alert('No metadata available to save');
@@ -459,7 +463,7 @@ async function saveMetadata() {
     }
 
     console.log('Saving metadata to server...');
-    
+
     const response = await fetch(`${WORKER_URL}/api/saveMetadata`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -473,7 +477,7 @@ async function saveMetadata() {
 
     log('✓ Metadata saved successfully', 'green');
     return true;
-    
+
   } catch (error) {
     log('✓ Metadata saved successfully', 'red');
     return false;
@@ -484,12 +488,12 @@ async function saveMetadata() {
     // ---- export JSON ----
 function downloadJson() {
   if (!novelData.metadata?.title) return alert('No data to save');
-  
+
   const cleanData = {
     ...novelData,
     chapters: novelData.chapters.map(({ url, ...rest }) => rest) // Exclude 'url'
   };
-  
+
   const blob = new Blob([JSON.stringify(cleanData, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -501,11 +505,11 @@ function downloadJson() {
   // ---- save JSON to Google Drive ----
 async function saveJsonToGoogleDrive() {
   if (!novelData.metadata?.title) return alert('No data to save');
-  
+
   try {
     saveToJsonBtn.disabled = true;
     log('Preparing data for Google Drive...');
-    
+
     // Clean data and convert to pretty JSON
     const cleanData = {
       ...novelData,
@@ -525,7 +529,7 @@ async function saveJsonToGoogleDrive() {
     });
 
     const result = await response.json();
-    
+
     if (!response.ok || !result.success) {
       throw new Error(result.error || 'Upload failed with unknown error');
     }
@@ -533,7 +537,7 @@ async function saveJsonToGoogleDrive() {
     log(`✓ Successfully saved to Google Drive`, 'green');
     log(`File: ${result.webViewLink}`);
     log(`File ID: ${result.fileId}`);
-    
+
   } catch (error) {
     log(`Error: ${error.message}`, 'red');
     console.error('Upload error details:', error);
@@ -543,7 +547,7 @@ async function saveJsonToGoogleDrive() {
 }
 
 
-    
+
     // ---- events ----
     fetchMetadataBtn.addEventListener('click', fetchMetadata);
     fetchNovelBtn.addEventListener('click', fetchNovel);
@@ -553,7 +557,7 @@ async function saveJsonToGoogleDrive() {
     saveMetadataBtn.addEventListener('click', async () => {
   await saveMetadata();
 });
-    
+
 
 
 // ---- EPUB Functions ----
@@ -611,7 +615,7 @@ async function createEpub() {
 
     const generator = new EpubGenerator(cleanNovelData);
     generatedEpubBlob = await generator.generate(log);
-    
+
     log('✓ EPUB created successfully (not downloaded yet)', 'green');
     downloadEpubBtn.disabled = false;
     saveEpubBtn.disabled = false;
@@ -629,7 +633,7 @@ function downloadEpub() {
   if (!generatedEpubBlob) {
     throw new Error('No EPUB generated yet.');
   }
-  
+
   const a = document.createElement('a');
   a.href = URL.createObjectURL(generatedEpubBlob);
   a.download = `${novelData.metadata.title.replace(/[^a-z0-9]/gi, '_')}.epub`;
@@ -762,20 +766,20 @@ function showEditMetadataForm() {
 document.getElementById('fetchWorksBtn').addEventListener('click', async () => {
     // Get the author URL from the novelData metadata
     const authorUrl = novelData.metadata.authorUrl;
-    
+
     if (!authorUrl) {
         alert('No author URL found in metadata');
         return;
     }
-    
+
     const statusDiv = document.getElementById('otherWorksStatus');
     statusDiv.textContent = 'Fetching author works...';
     statusDiv.style.color = 'blue';
-    
+
     try {
         const otherWorksData = await fetchAuthorWorks(authorUrl);
         novelData.metadata.otherworks = otherWorksData;
-        
+
         statusDiv.textContent = `Found ${otherWorksData.length} other works`;
         statusDiv.style.color = 'green';
     } catch (error) {
@@ -810,7 +814,7 @@ async function fetchAuthorWorks(authorUrl) {
     log(`Fetching author works from: ${authorUrl}`);
     const authorHtml = await fetchRawHTML(authorUrl);
     const authorDoc = new DOMParser().parseFromString(authorHtml, 'text/html');
-    
+
     // Get all novel items from the list
     const works = authorDoc.querySelectorAll('ul.u-list > li.burl');
 
@@ -824,22 +828,22 @@ async function fetchAuthorWorks(authorUrl) {
     works.forEach(work => {
       // Extract cover image URL
       const img = work.querySelector('.l-img img')?.src || '';
-      
+
       // Extract title and URL
       const titleEl = work.querySelector('.bname a');
       const title = titleEl?.textContent?.trim() || 'No Title';
       const titleHref = titleEl?.href || '#';
-      
+
       // Extract author (though we already know it from the URL)
       const author = work.querySelector('.bauthor a')?.textContent?.trim() || '';
-      
+
       // Extract word count and status
       const wordCount = work.querySelector('.size')?.textContent?.trim() || '';
       const status = work.querySelector('.end, .lz')?.textContent?.trim() || '';
-      
+
       // Extract description
       const description = work.querySelector('.l-p2')?.textContent?.trim() || '';
-      
+
       // Extract latest chapter info
       const latestChapter = work.querySelector('.l-chapter')?.textContent?.trim() || '';
       const updateTime = work.querySelector('.l-time')?.textContent?.trim() || '';
@@ -884,10 +888,10 @@ async function checkTitle() {
 
   try {
     log(`Checking title against database...`);
-    
+
     const res = await fetch('https://curly-pond-9050.yuush.workers.dev/titles.json');
     if (!res.ok) throw new Error(`Failed to fetch titles.json (${res.status})`);
-    
+
     const data = await res.json();
     const targetTitle = novelData.metadata.title.trim().toLowerCase();
 
@@ -910,7 +914,7 @@ const match = data.some(item =>
   if (!match) {
       saveMetadata();
     }
-    
+
   } catch (err) {
     log(`Error checking title: ${err.message}`);
   }
@@ -1033,7 +1037,7 @@ function buildBatchObjects(start, end) {
   }
   return arr;
 }
-    
+
 // Read back translated visible text and inject into novelData for the range [start, end)
 function extractAndSaveTranslatedBatch(start, end) {
   for (let i = start; i < end; i++) {
@@ -1132,7 +1136,7 @@ fetchNextTranslateBatch = async function() {
   const total = totalChaptersCount || novelData.chapters.length;
   const start = translateCursor;
   const end = Math.min(start + translateBatchSize, total);
-  
+
   try {
     await originalFetchNextTranslateBatch();
     // If successful, clear retry state
@@ -1172,7 +1176,7 @@ document.getElementById('retryBatchBtn').addEventListener('click', async () => {
   }
 });
 
-    
+
 // Wire the save button: read translations back, move to next batch
 saveTranslationBtn.addEventListener('click', () => {
   const total = totalChaptersCount || novelData.chapters.length;
@@ -1250,7 +1254,7 @@ async function autoScrollAndSave() {
   while (isAutoScrolling) {
     // 1. Programmatically click the 'Scroll to Bottom' button
     btn.click();
-    
+
     // 2. Wait for the scrolling animation to finish completely
     await new Promise(resolve => {
       const checkInterval = setInterval(() => {
@@ -1267,7 +1271,7 @@ async function autoScrollAndSave() {
 
     // 3. Programmatically click the 'Save Translation' button
     saveTranslationBtn.click();
-    
+
     // 4. Wait for the next batch of text to load in the console
     await new Promise(resolve => {
       const checkInterval = setInterval(() => {
@@ -1285,7 +1289,7 @@ async function autoScrollAndSave() {
 autoScrollSaveBtn.addEventListener('click', () => {
   // Flips the value (true to false, false to true)
   isAutoScrolling = !isAutoScrolling;
-  
+
   if (isAutoScrolling) {
     // If we just turned it ON
     autoScrollSaveBtn.textContent = 'Stop Auto-Scroll & Save';
@@ -1313,7 +1317,7 @@ autoScrollSaveBtn.addEventListener('click', () => {
 
       // Clear console-translate
       consoleTranslate.innerHTML = '';
-      
+
       // Find chapters with Chinese characters
       const chineseChapters = [];
       novelData.chapters.forEach((chapter, index) => {
@@ -1328,7 +1332,7 @@ autoScrollSaveBtn.addEventListener('click', () => {
       }
 
       log(`Found ${chineseChapters.length} chapters with Chinese characters`, 'orange');
-      
+
       // Build hidden JSON structure
       const jsonArray = chineseChapters.map(ch => ({
         index: ch._index,
