@@ -302,22 +302,44 @@ async function fetchNovel() {
       const batchEnd = Math.min(i + batchSize, total);
       const batchPromises = [];
 
-      for (let j = i; j < batchEnd; j++) {
-        const ch = novelData.chapters[j];
-        batchPromises.push(
-          fetchChapterContent(ch.url)
-            .then(data => {
-              novelData.chapters[j] = { ...ch, ...data };
-              fetched++;
-              updateProgress(fetched, total);
-              log(`Fetched chapter ${j + 1}/${total}: ${data.title}`);
-            })
-            .catch(err => {
-              log(`❌ Failed to fetch chapter ${j + 1}: ${err.message}`, 'red');
-              // Keep the chapter without content
-            })
-        );
-      }
+ for (let j = i; j < batchEnd; j++) {
+  const ch = novelData.chapters[j];
+  batchPromises.push(
+    fetchChapterContent(ch.url)
+      .then(data => {
+        const isEmpty   = !data.content || !data.content.trim();
+        const isUntitled = !data.title   || data.title === 'Untitled Chapter';
+
+        if (isEmpty || isUntitled) {
+          // ✅ Create dummy 404 chapter
+          novelData.chapters[j] = {
+            ...ch,
+            title:   `Chapter ${ch.originalIndex || j + 1} (404)`,
+            content: `<p>404 - Chapter not found</p>`,
+            is404:   true
+          };
+          log(`⚠️ Chapter ${j + 1}/${total} empty/untitled → marked as 404`, 'orange');
+        } else {
+          novelData.chapters[j] = { ...ch, ...data };
+          log(`Fetched chapter ${j + 1}/${total}: ${data.title}`);
+        }
+        fetched++;
+        updateProgress(fetched, total);
+      })
+      .catch(err => {
+        log(`❌ Failed to fetch chapter ${j + 1}: ${err.message} → marked as 404`, 'red');
+        // ✅ Also create a dummy 404 chapter on hard failure
+        novelData.chapters[j] = {
+          ...ch,
+          title:   `Chapter ${ch.originalIndex || j + 1} (404)`,
+          content: `<p>404 - Chapter not found</p>`,
+          is404:   true
+        };
+        fetched++;
+        updateProgress(fetched, total);
+      })
+  );
+}
 
       // Wait for this batch to complete
       await Promise.all(batchPromises);
@@ -406,9 +428,9 @@ async function refetchFailedChapters() {
   }
 
   // Identify indices of chapters with missing or empty content
-  const failedIndices = novelData.chapters
-    .map((ch, i) => (!ch.content || ch.content.trim() === '') ? i : -1)
-    .filter(i => i !== -1);
+const failedIndices = novelData.chapters
+  .map((ch, i) => (!ch.content || ch.content.trim() === '' || ch.is404) ? i : -1)
+  .filter(i => i !== -1);
 
   if (failedIndices.length === 0) {
     log('✅ No failed or empty chapters found.', 'green');
@@ -422,19 +444,31 @@ async function refetchFailedChapters() {
   let successCount = 0;
   let errorCount = 0;
 
-  for (const idx of failedIndices) {
-    const ch = novelData.chapters[idx];
-    try {
-      log(`Fetching failed chapter ${idx + 1}: ${ch.url}`);
-      const freshData = await fetchChapterContent(ch.url);
-      novelData.chapters[idx] = { ...ch, ...freshData };
-      successCount++;
-    } catch (err) {
-      log(`❌ Failed to re-fetch chapter ${idx + 1}: ${err.message}`, 'red');
-      errorCount++;
-    }
-    updateProgress(successCount + errorCount, failedIndices.length);
+for (const idx of failedIndices) {
+  const ch = novelData.chapters[idx];
+  try {
+    log(`Fetching failed chapter ${idx + 1}: ${ch.url}`);
+    const freshData = await fetchChapterContent(ch.url);
+    const isEmpty    = !freshData.content || !freshData.content.trim();
+    const isUntitled = !freshData.title   || freshData.title === 'Untitled Chapter';
+
+    if (isEmpty || isUntitled) throw new Error('Still empty/untitled');
+
+    novelData.chapters[idx] = { ...ch, ...freshData, is404: false };
+    successCount++;
+    log(`✓ Chapter ${idx + 1} recovered`, 'green');
+  } catch (err) {
+    log(`❌ Failed to re-fetch chapter ${idx + 1}: ${err.message}`, 'red');
+    novelData.chapters[idx] = {
+      ...ch,
+      title:   `Chapter ${ch.originalIndex || idx + 1} (404)`,
+      content: `<p>404 - Chapter not found</p>`,
+      is404:   true
+    };
+    errorCount++;
   }
+  updateProgress(successCount + errorCount, failedIndices.length);
+}
 
   log(`✅ Re-fetch complete: ${successCount} succeeded, ${errorCount} still failed.`, 
       errorCount === 0 ? 'green' : 'orange');
@@ -592,17 +626,17 @@ async function createEpub() {
   }
 
   // Filter out chapters with empty content
-  const filteredChapters = novelData.chapters.filter(ch => ch.content?.trim());
+const filteredChapters = novelData.chapters.filter(ch => ch.content?.trim() && !ch.is404);
 
   if (filteredChapters.length === 0) {
     throw new Error('No chapters with content to include in EPUB.');
   }
 
   // Optional: Warn user about skipped chapters
-  const emptyCount = novelData.chapters.length - filteredChapters.length;
-  if (emptyCount > 0) {
-    log(`⚠️ Warning: ${emptyCount} empty chapters skipped in EPUB.`, 'orange');
-  }
+  const skippedCount = novelData.chapters.length - filteredChapters.length;
+if (skippedCount > 0) {
+  log(`⚠️ Warning: ${skippedCount} empty/404 chapters skipped in EPUB.`, 'orange');
+}
 
   try {
     createEpubBtn.disabled = true;
@@ -1101,17 +1135,39 @@ async function fetchNextTranslateBatch() {
   const end   = Math.min(start + translateBatchSize, total);
 
   // Fetch this batch (Chinese source) - but skip if already fetched by Fetch Novel
-  const promises = [];
-  for (let i = start; i < end; i++) {
-    // only fetch if not fetched yet
-    if (!novelData.chapters[i].content) {
-      promises.push((async (idx) => {
-        log(`Fetching ${idx+1}/${total} - ${novelData.chapters[idx].title}`);
+const promises = [];
+for (let i = start; i < end; i++) {
+  if (!novelData.chapters[i].content) {
+    promises.push((async (idx) => {
+      log(`Fetching ${idx+1}/${total} - ${novelData.chapters[idx].title}`);
+      try {
         const data = await fetchChapterContent(novelData.chapters[idx].url);
-        novelData.chapters[idx] = { ...novelData.chapters[idx], ...data };
-      })(i));
-    }
+        const isEmpty    = !data.content || !data.content.trim();
+        const isUntitled = !data.title   || data.title === 'Untitled Chapter';
+
+        if (isEmpty || isUntitled) {
+          novelData.chapters[idx] = {
+            ...novelData.chapters[idx],
+            title:   `Chapter ${novelData.chapters[idx].originalIndex || idx + 1} (404)`,
+            content: `<p>404 - Chapter not found</p>`,
+            is404:   true
+          };
+          log(`⚠️ Chapter ${idx+1} empty/untitled → marked as 404`, 'orange');
+        } else {
+          novelData.chapters[idx] = { ...novelData.chapters[idx], ...data };
+        }
+      } catch (err) {
+        log(`❌ Failed to fetch chapter ${idx+1}: ${err.message} → marked as 404`, 'red');
+        novelData.chapters[idx] = {
+          ...novelData.chapters[idx],
+          title:   `Chapter ${novelData.chapters[idx].originalIndex || idx + 1} (404)`,
+          content: `<p>404 - Chapter not found</p>`,
+          is404:   true
+        };
+      }
+    })(i));
   }
+}
 
   await Promise.all(promises);
 
