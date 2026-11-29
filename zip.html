@@ -15,15 +15,16 @@
   button.secondary{background:#2196F3}
   button.warn{background:#FF9800}
   button.danger{background:#f44336}
-  #console{background:#1e1e1e;color:#d4d4d4;padding:15px;border-radius:4px;font-family:'Courier New',monospace;height:220px;overflow-y:auto;white-space:pre-wrap;margin-top:20px;font-size:13px}
+  #console{background:#1e1e1e;color:#d4d4d4;padding:15px;border-radius:4px;font-family:'Courier New',monospace;height:200px;overflow-y:auto;white-space:pre-wrap;margin-top:20px;font-size:13px}
   .progress-container{margin-top:15px;display:none}
   progress{width:100%}
   .status{text-align:center;margin:10px 0;font-weight:bold;color:#333}
   .button-group{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
   #console-translate{background:#121212;color:#e6e6e6;padding:15px;border-radius:4px;
-    font-family:'Courier New',monospace;height:360px;overflow-y:auto;white-space:pre-wrap;
-    margin-top:8px;border:1px solid #333;line-height:1.5}
+    font-family:'Courier New',monospace;height:380px;overflow-y:auto;white-space:pre-wrap;
+    margin-top:8px;border:1px solid #333;line-height:1.55}
   .visible-ch{border-left:3px solid #4CAF50;padding-left:8px;margin-bottom:10px}
+  .visible-ch.meta-block{border-left-color:#f9e2af}
   .visible-ch.is-404{border-left-color:#c33;opacity:.6}
   .translatable.title{font-weight:bold;color:#89b4fa;margin-bottom:8px;font-size:1.05em}
   .translatable.para{margin-bottom:6px}
@@ -72,36 +73,35 @@
 /* ============================================================
    DOM
    ============================================================ */
-const zipFileInput      = document.getElementById('zipFile');
-const fileInfo          = document.getElementById('fileInfo');
-const startTranslateBtn = document.getElementById('startTranslateBtn');
-const saveTranslationBtn= document.getElementById('saveTranslationBtn');
-const checkTranslationBtn = document.getElementById('checkTranslationBtn');
-const autoScrollSaveBtn = document.getElementById('autoScrollSaveBtn');
-const scrollBtn         = document.getElementById('scrollBtn');
-const createEpubBtn     = document.getElementById('createEpubBtn');
-const downloadEpubBtn   = document.getElementById('downloadEpubBtn');
-const downloadJsonBtn   = document.getElementById('downloadJsonBtn');
-const saveToDriveBtn    = document.getElementById('saveToDriveBtn');
-const consoleOutput     = document.getElementById('console');
-const consoleTranslate  = document.getElementById('console-translate');
-const progressContainer = document.getElementById('progressContainer');
-const progressBar       = document.getElementById('progressBar');
-const statusText        = document.getElementById('statusText');
+const zipFileInput       = document.getElementById('zipFile');
+const fileInfo           = document.getElementById('fileInfo');
+const startTranslateBtn  = document.getElementById('startTranslateBtn');
+const saveTranslationBtn = document.getElementById('saveTranslationBtn');
+const checkTranslationBtn= document.getElementById('checkTranslationBtn');
+const autoScrollSaveBtn  = document.getElementById('autoScrollSaveBtn');
+const scrollBtn          = document.getElementById('scrollBtn');
+const createEpubBtn      = document.getElementById('createEpubBtn');
+const downloadEpubBtn    = document.getElementById('downloadEpubBtn');
+const downloadJsonBtn    = document.getElementById('downloadJsonBtn');
+const saveToDriveBtn     = document.getElementById('saveToDriveBtn');
+const consoleOutput      = document.getElementById('console');
+const consoleTranslate   = document.getElementById('console-translate');
+const progressContainer  = document.getElementById('progressContainer');
+const progressBar        = document.getElementById('progressBar');
+const statusText         = document.getElementById('statusText');
 
 /* ============================================================
    Config
    ============================================================ */
 const WORKER_URL = 'https://curly-pond-9050.yuush.workers.dev';
-const TRANSLATE_BATCH_SIZE = 20;   // chapters per visible batch
-const GOOGLE_DRIVE_JSON_FOLDER = '16D-B7--4_NOjICRqDnHg0Z0SRH-SiWrH';
+const TRANSLATE_BATCH_SIZE = 20;
 const GOOGLE_DRIVE_EPUB_FOLDER = '1_P5VjIMg8PTp6_4en8d23hngim4NXED6';
 
 /* ============================================================
    State
    ============================================================ */
-let novelData = null;          // normalized: {metadata, chapters:[{title,content,...}]}
-let mediaFiles = [];           // [{name, data:Uint8Array}]
+let novelData = null;
+let mediaFiles = [];
 let translateCursor = 0;
 let totalChaptersCount = 0;
 let isAutoScrolling = false;
@@ -137,12 +137,12 @@ function splitParagraphsFromContent(html) {
     .filter(Boolean);
   return ps.length ? ps : (html ? [tmp.textContent.trim()] : []);
 }
-function stripHtmlForTranslation(html) {
-  // content is already HTML <p>...</p>; split into paragraph plain-text for translation
-  return splitParagraphsFromContent(html);
-}
 function rebuildHtmlFromParagraphs(paras) {
   return paras.filter(Boolean).map(p => `<p>${esc(p)}</p>`).join('\n');
+}
+function getTranslatedTitle() {
+  const t = novelData?.metadata?.translatedTitle || novelData?.metadata?.title || 'book';
+  return String(t).replace(/[\\/:*?"<>|]/g, '_').trim() || 'book';
 }
 
 /* ============================================================
@@ -159,7 +159,6 @@ zipFileInput.addEventListener('change', async (e) => {
 
     const zip = await JSZip.loadAsync(file);
 
-    // Locate novel.json (root or anywhere)
     let jsonEntry = null;
     zip.forEach((path, entry) => {
       if (!entry.dir && /(^|\/)novel\.json$/i.test(path)) jsonEntry = entry;
@@ -169,7 +168,6 @@ zipFileInput.addEventListener('change', async (e) => {
     const jsonText = await jsonEntry.async('string');
     const raw = JSON.parse(jsonText);
 
-    // Collect all other files as media (skip the json itself)
     mediaFiles = [];
     const entries = [];
     zip.forEach((path, entry) => { if (!entry.dir) entries.push({ path, entry }); });
@@ -179,18 +177,15 @@ zipFileInput.addEventListener('change', async (e) => {
       mediaFiles.push({ name: path, data });
     }
 
-    // Normalize JSON shape (handle both crawler v1 with novel.{title...} and possibly other)
     novelData = normalizeUploadedJson(raw);
-
     totalChaptersCount = novelData.chapters.length;
     translateCursor = 0;
 
     fileInfo.classList.add('show');
     fileInfo.innerHTML = `
-      <strong>${esc(novelData.metadata.title)}</strong><br>
-      Author: ${esc(novelData.metadata.author)}<br>
-      Chapters: ${novelData.chapters.length} &nbsp;|&nbsp; Media files: ${mediaFiles.length}<br>
-      Cover: ${novelData.metadata.cover ? '✅ ' + esc(novelData.metadata.cover) : '❌'} 
+      <strong>${esc(novelData.metadata.title)}</strong> ${novelData.metadata.author ? '· ' + esc(novelData.metadata.author) : ''}<br>
+      Chapters: ${novelData.chapters.length} &nbsp;|&nbsp; Media: ${mediaFiles.length}<br>
+      Cover: ${novelData.metadata.cover ? '✅ ' + esc(novelData.metadata.cover) : '❌'}
       &nbsp;|&nbsp; Other works: ${(novelData.metadata.otherworks||[]).length}
     `;
 
@@ -207,18 +202,8 @@ zipFileInput.addEventListener('change', async (e) => {
   }
 });
 
-/**
- * Accepts the crawler output:
- * {
- *   novel: {title, author, category, wordCount, chapterCount, description, cover, sourceUrl},
- *   otherWorks: [{title,url,description,cover}],
- *   chapters: [{num,title,url,content}]
- * }
- * Also tolerates alternate shape with top-level title/author.
- */
 function normalizeUploadedJson(raw) {
-  let meta, chapters, otherWorks;
-
+  let meta, chapters;
   if (raw.novel) {
     const n = raw.novel;
     meta = {
@@ -246,9 +231,7 @@ function normalizeUploadedJson(raw) {
       status: c.content ? 'ok' : 'missing',
       url: c.url || ''
     }));
-    otherWorks = raw.otherWorks || [];
   } else {
-    // fallback: top-level metadata
     meta = {
       title: raw.title || 'Untitled',
       author: raw.author || 'Unknown',
@@ -269,10 +252,8 @@ function normalizeUploadedJson(raw) {
       status: c.content ? 'ok' : (c.status || 'missing'),
       url: c.url || ''
     }));
-    otherWorks = raw.otherWorks || [];
   }
-
-  return { metadata: meta, chapters, otherWorks };
+  return { metadata: meta, chapters };
 }
 
 /* ============================================================
@@ -290,6 +271,34 @@ startTranslateBtn.addEventListener('click', async () => {
 
 function buildBatchObjects(start, end) {
   const arr = [];
+
+  // On the very first batch, inject a pseudo-chapter for the metadata
+  if (start === 0) {
+    const m = novelData.metadata;
+    const metaParas = [];
+
+    // description first
+    if (m.description) metaParas.push(m.description);
+
+    // then other-works titles + descriptions
+    if (Array.isArray(m.otherworks)) {
+      m.otherworks.forEach(w => {
+        if (w.title) metaParas.push('《' + w.title + '》');
+        if (w.description) metaParas.push(w.description);
+      });
+    }
+
+    arr.push({
+      _index: -1,
+      _isMeta: true,
+      _titleRaw: m.title,
+      _authorRaw: m.author,
+      _categoryRaw: m.category || '',
+      _genresRaw: (m.genres || []).join(', '),
+      _paragraphs: metaParas
+    });
+  }
+
   for (let i = start; i < end; i++) {
     const ch = novelData.chapters[i];
     if (ch.status === 'missing') {
@@ -298,7 +307,7 @@ function buildBatchObjects(start, end) {
       arr.push({
         _index: i,
         _titleRaw: ch.title || `Chapter ${i+1}`,
-        _paragraphs: stripHtmlForTranslation(ch.content)
+        _paragraphs: splitParagraphsFromContent(ch.content)
       });
     }
   }
@@ -308,26 +317,73 @@ function buildBatchObjects(start, end) {
 function renderTranslationBatchToConsole(batch, startIndex) {
   consoleTranslate.innerHTML = '';
 
-  // Hidden JSON (translate=no) so Google Translate leaves it alone, kept for debugging
-  const hiddenPre = document.createElement('pre');
-  hiddenPre.style.display = 'none';
-  hiddenPre.setAttribute('translate', 'no');
-  hiddenPre.className = 'hidden-json';
-  hiddenPre.textContent = JSON.stringify(
-    batch.map(ch => ({
-      index: ch._index,
-      title: ch._titleRaw,
-      paragraphs: ch._paragraphs.slice(),
-      _is404: !!ch._is404
-    })), null, 2
-  );
-  consoleTranslate.appendChild(hiddenPre);
-
   const visContainer = document.createElement('div');
   visContainer.setAttribute('translate', 'yes');
 
-  batch.forEach((ch, idx) => {
-    const chapterIndex = startIndex + idx;
+  batch.forEach((ch) => {
+    if (ch._isMeta) {
+      const metaDiv = document.createElement('div');
+      metaDiv.className = 'visible-ch meta-block';
+      metaDiv.dataset.index = '-1';
+
+      const header = document.createElement('div');
+      header.setAttribute('translate', 'no');
+      header.style.color = '#f9e2af';
+      header.style.fontWeight = 'bold';
+      header.style.marginBottom = '8px';
+      header.textContent = '── BOOK METADATA (translate the values on the right) ──';
+      metaDiv.appendChild(header);
+
+      const mkField = (label, value, cls) => {
+        const wrap = document.createElement('div');
+        wrap.style.marginBottom = '6px';
+        const lbl = document.createElement('span');
+        lbl.setAttribute('translate', 'no');
+        lbl.style.color = '#a6adc8';
+        lbl.style.fontWeight = 'bold';
+        lbl.textContent = label + ': ';
+        wrap.appendChild(lbl);
+        const val = document.createElement('span');
+        val.className = 'translatable ' + cls;
+        val.dataset.index = '-1';
+        val.textContent = value;
+        wrap.appendChild(val);
+        return wrap;
+      };
+
+      metaDiv.appendChild(mkField('Title', ch._titleRaw, 'meta-title'));
+      metaDiv.appendChild(mkField('Author', ch._authorRaw, 'meta-author'));
+      if (ch._categoryRaw) metaDiv.appendChild(mkField('Category', ch._categoryRaw, 'meta-category'));
+      if (ch._genresRaw)   metaDiv.appendChild(mkField('Genres', ch._genresRaw, 'meta-genres'));
+
+      // description + other-work lines
+      if (ch._paragraphs.length) {
+        const descHeader = document.createElement('div');
+        descHeader.setAttribute('translate', 'no');
+        descHeader.style.color = '#a6adc8';
+        descHeader.style.fontWeight = 'bold';
+        descHeader.style.marginTop = '6px';
+        descHeader.style.marginBottom = '4px';
+        descHeader.textContent = 'Description & Other Works:';
+        metaDiv.appendChild(descHeader);
+
+        ch._paragraphs.forEach((pText, pIdx) => {
+          const pDiv = document.createElement('div');
+          pDiv.className = 'translatable para';
+          pDiv.dataset.index = '-1';
+          pDiv.dataset.pIndex = pIdx;
+          pDiv.style.marginBottom = '6px';
+          pDiv.textContent = pText;
+          metaDiv.appendChild(pDiv);
+        });
+      }
+
+      visContainer.appendChild(metaDiv);
+      visContainer.appendChild(Object.assign(document.createElement('div'), { style: 'height:14px' }));
+      return;
+    }
+
+    const chapterIndex = ch._index;
     const chapterDiv = document.createElement('div');
     chapterDiv.className = 'visible-ch' + (ch._is404 ? ' is-404' : '');
     chapterDiv.dataset.index = chapterIndex;
@@ -362,11 +418,39 @@ function renderTranslationBatchToConsole(batch, startIndex) {
   consoleTranslate.appendChild(visContainer);
   saveTranslationBtn.disabled = false;
 
-  log(`Rendered chapters ${startIndex + 1}–${startIndex + batch.length} for translation.`, 'green');
-  log('👉 Right-click inside the panel → "Translate to English" (or use Chrome translate bar), then click "Save Translation & Next".', 'green');
+  log(`Rendered chapters ${startIndex + 1}–${startIndex + batch.length - (startIndex === 0 ? 1 : 0) - (startIndex===0?0:0)} for translation.`, 'green');
+  log('👉 Right-click inside the panel → "Translate to English", then click "Save Translation & Next".', 'green');
 }
 
 function extractAndSaveTranslatedBatch(start, end) {
+  // ---- Metadata pseudo-chapter first ----
+  const metaEl = consoleTranslate.querySelector('.visible-ch.meta-block');
+  if (metaEl) {
+    const getVal = cls => metaEl.querySelector('.' + cls)?.textContent.trim() || '';
+    const newTitle  = getVal('meta-title');
+    const newAuthor = getVal('meta-author');
+
+    if (newTitle)  novelData.metadata.translatedTitle  = newTitle;
+    if (newAuthor) novelData.metadata.translatedAuthor = newAuthor;
+
+    // Paragraphs: first = description, remaining map to other-works titles/descriptions
+    const paraEls = metaEl.querySelectorAll('.translatable.para[data-index="-1"]');
+    const allParas = Array.from(paraEls).map(p => p.textContent.trim()).filter(Boolean);
+
+    const meta = novelData.metadata;
+    let cursor = 0;
+
+    if (meta.description) {
+      meta.translatedDescription = allParas[cursor++] || meta.description;
+    }
+
+    (meta.otherworks || []).forEach(w => {
+      if (w.title)       w.translatedTitle       = (allParas[cursor++] || w.title).replace(/^《|》$/g, '');
+      if (w.description) w.translatedDescription = allParas[cursor++] || w.description;
+    });
+  }
+
+  // ---- Regular chapters ----
   for (let i = start; i < end; i++) {
     const ch = novelData.chapters[i];
     if (ch.status === 'missing') continue;
@@ -389,7 +473,7 @@ function extractAndSaveTranslatedBatch(start, end) {
         if (t) paras.push(t);
       });
     } else {
-      splitHtmlParagraphsFallback(ch.content).forEach(p => { if (p) paras.push(p); });
+      splitParagraphsFromContent(ch.content).forEach(p => { if (p) paras.push(p); });
     }
 
     novelData.chapters[i] = {
@@ -398,12 +482,6 @@ function extractAndSaveTranslatedBatch(start, end) {
       content: rebuildHtmlFromParagraphs(paras)
     };
   }
-}
-
-function splitHtmlParagraphsFallback(html) {
-  const tmp = document.createElement('div');
-  tmp.innerHTML = html || '';
-  return Array.from(tmp.querySelectorAll('p')).map(p => p.textContent.trim()).filter(Boolean);
 }
 
 async function fetchNextTranslateBatch() {
@@ -423,6 +501,7 @@ async function fetchNextTranslateBatch() {
   const batchObjs = buildBatchObjects(start, end);
   renderTranslationBatchToConsole(batchObjs, start);
 
+  // Progress based on chapters, not including meta pseudo-chapter
   updateProgress(end, total);
   statusText.textContent = `Translate ${start + 1}–${end} / ${total} then click Save Translation & Next`;
 }
@@ -436,6 +515,9 @@ saveTranslationBtn.addEventListener('click', () => {
   try {
     extractAndSaveTranslatedBatch(start, end);
     log(`💾 Saved translated chapters ${start+1}–${end}.`, 'green');
+    if (start === 0 && novelData.metadata.translatedTitle) {
+      log(`   Translated title: "${novelData.metadata.translatedTitle}"`, 'green');
+    }
   } catch (e) {
     log(`❌ Save error: ${e.message}`, 'red');
     return;
@@ -448,7 +530,7 @@ saveTranslationBtn.addEventListener('click', () => {
 });
 
 /* ============================================================
-   3. Check Translation (find residual Chinese)
+   3. Check Translation (residual Chinese)
    ============================================================ */
 checkTranslationBtn.addEventListener('click', () => {
   if (!novelData) return alert('Upload a ZIP first');
@@ -472,58 +554,57 @@ function checkTranslation() {
     }
   });
 
-  if (!chineseChapters.length) {
+  // Also check metadata
+  const m = novelData.metadata;
+  const metaHasChinese = hasChinese(
+    (m.translatedTitle || m.title) + ' ' +
+    (m.translatedAuthor || m.author) + ' ' +
+    (m.translatedDescription || m.description)
+  );
+
+  if (!chineseChapters.length && !metaHasChinese) {
     log('✅ No Chinese characters detected!', 'green');
     createEpubBtn.disabled = false;
     return;
   }
-  log(`⚠️ Found ${chineseChapters.length} chapters with Chinese characters.`, 'orange');
+  log(`⚠️ Found ${chineseChapters.length} chapters with Chinese` + (metaHasChinese ? ' + metadata' : '') + '.', 'orange');
 
-  const hiddenPre = document.createElement('pre');
-  hiddenPre.style.display = 'none';
-  hiddenPre.setAttribute('translate', 'no');
-  hiddenPre.className = 'hidden-json';
-  hiddenPre.textContent = JSON.stringify(
-    chineseChapters.map(ch => ({
-      index: ch._index,
-      title: ch.title,
-      paragraphs: stripHtmlForTranslation(ch.content)
-    })), null, 2
-  );
-  consoleTranslate.appendChild(hiddenPre);
-
-  const vis = document.createElement('div');
-  vis.setAttribute('translate', 'yes');
+  // Build a metadata block if needed + chapter blocks
+  const fakeBatch = [];
+  if (metaHasChinese) {
+    const otherParas = [];
+    if (m.description) otherParas.push(m.translatedDescription || m.description);
+    (m.otherworks || []).forEach(w => {
+      if (w.title) otherParas.push('《' + (w.translatedTitle || w.title) + '》');
+      if (w.description) otherParas.push(w.translatedDescription || w.description);
+    });
+    fakeBatch.push({
+      _index: -1, _isMeta: true,
+      _titleRaw: m.translatedTitle || m.title,
+      _authorRaw: m.translatedAuthor || m.author,
+      _categoryRaw: m.category || '',
+      _genresRaw: (m.genres || []).join(', '),
+      _paragraphs: otherParas
+    });
+  }
 
   chineseChapters.forEach(ch => {
-    const chapterDiv = document.createElement('div');
-    chapterDiv.className = 'visible-ch';
-    chapterDiv.dataset.index = ch._index;
-
-    const titleDiv = document.createElement('div');
-    titleDiv.className = 'translatable title';
-    titleDiv.dataset.index = ch._index;
-    titleDiv.textContent = ch.title;
-    chapterDiv.appendChild(titleDiv);
-
-    stripHtmlForTranslation(ch.content).forEach((pText, pIdx) => {
-      const pDiv = document.createElement('div');
-      pDiv.className = 'translatable para';
-      pDiv.dataset.index = ch._index;
-      pDiv.dataset.pIndex = pIdx;
-      pDiv.textContent = pText;
-      chapterDiv.appendChild(pDiv);
+    fakeBatch.push({
+      _index: ch._index,
+      _titleRaw: ch.title,
+      _paragraphs: splitParagraphsFromContent(ch.content)
     });
-
-    vis.appendChild(chapterDiv);
-    vis.appendChild(Object.assign(document.createElement('div'), { style: 'height:14px' }));
   });
 
-  consoleTranslate.appendChild(vis);
-  saveTranslationBtn.disabled = false;
+  // Render
+  const visContainer = document.createElement('div');
+  visContainer.setAttribute('translate', 'yes');
+  consoleTranslate.appendChild(visContainer);
+  // Reuse the renderer, but it clears consoleTranslate — so call it on a fresh state:
+  consoleTranslate.innerHTML = '';
+  renderTranslationBatchToConsole(fakeBatch, 0);
 
-  // Reuse save handler: after fixing, click Save to write back (cursor doesn't move)
-  log('Loaded Chinese chapters. Translate, then click "Save Translation & Next" to write back.', 'green');
+  log('Loaded problematic items. Translate/fix, then click "Save Translation & Next" to write back.', 'green');
 }
 
 /* ============================================================
@@ -578,7 +659,7 @@ async function autoScrollAndSave() {
 }
 
 /* ============================================================
-   5. Download JSON (translated)
+   5. Download JSON
    ============================================================ */
 downloadJsonBtn.addEventListener('click', () => {
   if (!novelData) return alert('No data');
@@ -589,34 +670,104 @@ downloadJsonBtn.addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(cleanData, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${novelData.metadata.title.replace(/[^a-z0-9]/gi, '_')}.json`;
+  a.download = `${getTranslatedTitle()}.json`;
   a.click();
   URL.revokeObjectURL(a.href);
   log('JSON downloaded.', 'green');
 });
 
 /* ============================================================
-   6. EPUB Generator (handles media/ from ZIP, no re-download)
+   6. Cover + EPUB
    ============================================================ */
 function getImageExtensionFromName(name) {
   const m = (name || '').match(/\.(jpg|jpeg|png|gif|webp)$/i);
   return m ? '.' + m[1].toLowerCase() : '.jpg';
 }
 
-/** Find a media file in mediaFiles by basename (crawler JSON stores e.g. "media/cover.jpg"). */
 function findMediaBasename(path) {
   if (!path) return null;
-  const base = path.replace(/^.*\//, ''); // "cover.jpg"
-  return mediaFiles.find(mf => {
-    const mb = mf.name.replace(/^.*\//, '');
-    return mb === base;
-  }) || null;
+  const base = path.replace(/^.*\//, '');
+  return mediaFiles.find(mf => mf.name.replace(/^.*\//, '') === base) || null;
+}
+
+async function buildTranslatedCover(media, translatedTitle, translatedAuthor) {
+  if (!media) return null;
+
+  // Detect MIME from extension
+  const ext = getImageExtensionFromName(media.name).slice(1);
+  const mime = ext === 'png' ? 'image/png' : ext === 'gif' ? 'image/gif'
+             : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+
+  const blob = new Blob([media.data], { type: mime });
+  const url = URL.createObjectURL(blob);
+  let img;
+  try {
+    img = await new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error('image decode failed'));
+      i.src = url;
+    });
+  } catch (e) {
+    URL.revokeObjectURL(url);
+    return media.data; // fall back
+  }
+
+  const canvas = document.createElement('canvas');
+  const W = img.naturalWidth, H = img.naturalHeight;
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+
+  // Gradient at the bottom so text is readable
+  const gradH = Math.floor(H * 0.22);
+  const grad = ctx.createLinearGradient(0, H - gradH, 0, H);
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(1, 'rgba(0,0,0,0.88)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, H - gradH, W, gradH);
+
+  const pad = Math.floor(W * 0.05);
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.shadowColor = 'rgba(0,0,0,0.9)';
+  ctx.shadowBlur = 6;
+
+  const authorFont = Math.max(14, Math.floor(W * 0.032));
+  ctx.font = `600 ${authorFont}px system-ui, sans-serif`;
+  ctx.fillText(translatedAuthor || '', W / 2, H - pad);
+
+  const titleFont = Math.max(20, Math.floor(W * 0.055));
+  ctx.font = `bold ${titleFont}px system-ui, sans-serif`;
+  const maxWidth = W - pad * 2;
+  const words = (translatedTitle || '').split(/\s+/).filter(Boolean);
+  const lines = [];
+  let cur = '';
+  for (const w of words) {
+    const test = cur ? cur + ' ' + w : w;
+    if (ctx.measureText(test).width > maxWidth && cur) { lines.push(cur); cur = w; }
+    else cur = test;
+  }
+  if (cur) lines.push(cur);
+
+  const lineH = Math.floor(titleFont * 1.15);
+  const startY = H - pad - authorFont - Math.floor(lineH * 0.4) - (lines.length - 1) * lineH;
+  lines.forEach((line, i) => ctx.fillText(line, W / 2, startY + i * lineH));
+
+  URL.revokeObjectURL(url);
+  const outBlob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.92));
+  return new Uint8Array(await outBlob.arrayBuffer());
 }
 
 async function createEpubBlob() {
   if (!novelData) throw new Error('No data loaded');
   const meta = novelData.metadata;
   if (!meta.title) throw new Error('No title');
+
+  const TITLE  = meta.translatedTitle       || meta.title;
+  const AUTHOR = meta.translatedAuthor      || meta.author;
+  const DESC   = meta.translatedDescription || meta.description;
 
   const zip = new JSZip();
 
@@ -630,7 +781,7 @@ async function createEpubBlob() {
   }
   function escapeHTMLContent(str) {
     if (!str) return '';
-    const htmlEntities = {
+    const ent = {
       '&nbsp;':'&#160;','&iexcl;':'&#161;','&cent;':'&#162;','&pound;':'&#163;',
       '&curren;':'&#164;','&yen;':'&#165;','&brvbar;':'&#166;','&sect;':'&#167;',
       '&uml;':'&#168;','&copy;':'&#169;','&ordf;':'&#170;','&laquo;':'&#171;',
@@ -645,13 +796,12 @@ async function createEpubBlob() {
       '&emsp;':'&#8195;','&ensp;':'&#8194;','&thinsp;':'&#8201;',
     };
     return String(str)
-      .replace(/&[a-z0-9]+;/gi, match => htmlEntities[match.toLowerCase()] || match)
+      .replace(/&[a-z0-9]+;/gi, m => ent[m.toLowerCase()] || m)
       .replace(/&(?![a-z0-9#]+;)/gi, '&amp;')
       .replace(/<br\s*>/gi, '<br />')
       .replace(/<hr\s*>/gi, '<hr />');
   }
 
-  // mimetype must be STORE, first
   zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
 
   const metaFolder = zip.folder('META-INF');
@@ -665,19 +815,24 @@ async function createEpubBlob() {
   const oebps = zip.folder('OEBPS');
   const toc = [];
 
-  // ---- Cover ----
+  // ---- Cover with translated title baked in ----
   let coverFileName = '';
   if (meta.cover) {
     const media = findMediaBasename(meta.cover);
     if (media) {
-      coverFileName = 'cover' + getImageExtensionFromName(media.name);
-      oebps.file(coverFileName, media.data, { compression: 'DEFLATE' });
+      log('🎨 Baking translated title onto cover...');
+      const baked = await buildTranslatedCover(media, TITLE, AUTHOR).catch(e => {
+        log('⚠️ Cover bake failed: ' + e.message, 'orange');
+        return media.data;
+      });
+      coverFileName = 'cover.jpg';
+      oebps.file(coverFileName, baked, { compression: 'DEFLATE' });
     } else {
       log(`⚠️ Cover not found in ZIP media: ${meta.cover}`, 'orange');
     }
   }
 
-  // ---- Other works covers -> images/otherwork_N.ext ----
+  // ---- Other works covers ----
   const otherWorks = Array.isArray(meta.otherworks) ? meta.otherworks : [];
   for (let i = 0; i < otherWorks.length; i++) {
     const w = otherWorks[i];
@@ -686,7 +841,7 @@ async function createEpubBlob() {
     if (!media) { w.cover = ''; continue; }
     const imgFileName = `images/otherwork_${i}${getImageExtensionFromName(media.name)}`;
     oebps.file(imgFileName, media.data, { compression: 'DEFLATE' });
-    w.cover = imgFileName;
+    w._epubCover = imgFileName;
   }
 
   // ---- Cover page ----
@@ -694,11 +849,11 @@ async function createEpubBlob() {
     const coverPage = `<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
-<head><title>${escapeXML(meta.title)}</title><meta charset="utf-8"/></head>
+<head><title>${escapeXML(TITLE)}</title><meta charset="utf-8"/></head>
 <body style="margin:0; text-align:center;">
   <img style="height:auto;width:100%;border-radius:5px;" src="${escapeXML(coverFileName)}" alt="Cover"/>
-  <h1>${escapeXML(meta.title)}</h1>
-  <p><strong>Author:</strong> ${escapeHTMLContent(meta.author)}</p>
+  <h1>${escapeXML(TITLE)}</h1>
+  <p><strong>Author:</strong> ${escapeHTMLContent(AUTHOR)}</p>
 </body></html>`;
     oebps.file('cover.xhtml', coverPage);
     toc.push({ id: 'cover-page', href: 'cover.xhtml', title: 'Cover', isCover: true });
@@ -711,26 +866,25 @@ async function createEpubBlob() {
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head><title>Information</title><meta charset="utf-8"/></head>
 <body>
-  <h1>${escapeXML(meta.title)}</h1>
-  <p><strong>Author:</strong> ${escapeHTMLContent(meta.author)}</p>
-  ${meta.status ? `<p><strong>Status:</strong> ${escapeXML(meta.status)}</p>` : ''}
+  <h1>${escapeXML(TITLE)}</h1>
+  <p><strong>Author:</strong> ${escapeHTMLContent(AUTHOR)}</p>
   ${meta.category ? `<p><strong>Category:</strong> ${escapeXML(meta.category)}</p>` : ''}
   ${meta.wordCount ? `<p><strong>Word Count:</strong> ${escapeXML(meta.wordCount)}</p>` : ''}
   ${genresArr.length ? `<p><strong>Genres:</strong> ${genresArr.map(escapeHTMLContent).join(', ')}</p>` : ''}
   ${meta.sourceUrl ? `<p><strong>Source:</strong> <a href="${escapeXML(meta.sourceUrl)}">${escapeXML(meta.sourceUrl)}</a></p>` : ''}
 
-  ${meta.description ? `<h3>Description</h3><p>${escapeHTMLContent(meta.description)}</p>` : ''}
+  ${DESC ? `<h3>Description</h3><p>${escapeHTMLContent(DESC)}</p>` : ''}
 
   ${otherWorks.length ? `
-  <h3>Other Works by ${escapeHTMLContent(meta.author)}</h3>
+  <h3>Other Works by ${escapeHTMLContent(AUTHOR)}</h3>
   <ul style="list-style-type: none; padding-left: 0;">
     ${otherWorks.map((work, index) => `
       <li>
         <div style="display:flex; align-items:flex-start; flex-direction:column;">
-          ${work.cover ? `<img src="${escapeXML(work.cover)}" alt="${escapeHTMLContent(work.title)}" style="margin-right:15px; max-width:120px;"/>` : ''}
-          <div><strong>${escapeHTMLContent(work.title)}</strong></div>
+          ${work._epubCover ? `<img src="${escapeXML(work._epubCover)}" alt="${escapeHTMLContent(work.translatedTitle || work.title)}" style="margin-right:15px; max-width:120px;"/>` : ''}
+          <div><strong>${escapeHTMLContent(work.translatedTitle || work.title)}</strong></div>
         </div>
-        ${work.description ? `<div style="margin-top:10px;">${escapeHTMLContent(work.description)}</div>` : ''}
+        ${(work.translatedDescription || work.description) ? `<div style="margin-top:10px;">${escapeHTMLContent(work.translatedDescription || work.description)}</div>` : ''}
       </li>
       ${index < otherWorks.length - 1
         ? '<hr style="width:80%; margin:10px auto; border:0; border-top:1px solid #eee;" />'
@@ -742,7 +896,7 @@ async function createEpubBlob() {
   oebps.file('info.xhtml', infoPage);
   toc.push({ id: 'info-page', href: 'info.xhtml', title: 'Information' });
 
-  // ---- Chapters ----
+  // ---- Chapters (h1 + one <p> per paragraph) ----
   const validChapters = novelData.chapters.filter(ch => ch.status !== 'missing' && ch.content?.trim());
   validChapters.forEach((ch, idx) => {
     const file = `chap${idx + 1}.xhtml`;
@@ -769,7 +923,7 @@ async function createEpubBlob() {
     <meta name="dtb:totalPageCount" content="0"/>
     <meta name="dtb:maxPageNumber" content="0"/>
   </head>
-  <docTitle><text>${escapeHTMLContent(meta.title)}</text></docTitle>
+  <docTitle><text>${escapeHTMLContent(TITLE)}</text></docTitle>
   <navMap>
     ${toc.map((t, i) => `<navPoint id="${escapeXML(t.id)}" playOrder="${i + 1}">
       <navLabel><text>${escapeHTMLContent(t.title)}</text></navLabel>
@@ -783,12 +937,12 @@ async function createEpubBlob() {
   const opf = `<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" unique-identifier="BookId" version="2.0">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:title>${escapeHTMLContent(meta.title)}</dc:title>
-    <dc:creator>${escapeHTMLContent(meta.author)}</dc:creator>
+    <dc:title>${escapeHTMLContent(TITLE)}</dc:title>
+    <dc:creator>${escapeHTMLContent(AUTHOR)}</dc:creator>
     <dc:language>en</dc:language>
     ${genresArr.map(g => `<dc:subject>${escapeHTMLContent(g)}</dc:subject>`).join('\n')}
     <dc:identifier id="BookId">urn:uuid:${crypto.randomUUID()}</dc:identifier>
-    <dc:description>${escapeHTMLContent(meta.description || '')}</dc:description>
+    <dc:description>${escapeHTMLContent(DESC || '')}</dc:description>
     <meta property="dcterms:modified">${new Date().toISOString()}</meta>
     <meta property="nav">toc.ncx</meta>
     ${coverFileName ? '<meta name="cover" content="cover-image"/>' : ''}
@@ -826,7 +980,7 @@ createEpubBtn.addEventListener('click', async () => {
     progressContainer.style.display = 'block';
     statusText.textContent = 'Building EPUB...';
     generatedEpubBlob = await createEpubBlob();
-    log('✅ EPUB created.', 'green');
+    log(`✅ EPUB created: "${getTranslatedTitle()}.epub"`, 'green');
     downloadEpubBtn.disabled = false;
     saveToDriveBtn.disabled = false;
   } catch (err) {
@@ -841,14 +995,14 @@ downloadEpubBtn.addEventListener('click', () => {
   if (!generatedEpubBlob) return;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(generatedEpubBlob);
-  a.download = `${novelData.metadata.title.replace(/[^a-z0-9]/gi, '_')}.epub`;
+  a.download = `${getTranslatedTitle()}.epub`;
   a.click();
   URL.revokeObjectURL(a.href);
   log('EPUB download started.', 'green');
 });
 
 /* ============================================================
-   7. Save to Google Drive (via your worker)
+   7. Save to Google Drive
    ============================================================ */
 saveToDriveBtn.addEventListener('click', async () => {
   if (!generatedEpubBlob) return alert('Create EPUB first');
@@ -856,7 +1010,7 @@ saveToDriveBtn.addEventListener('click', async () => {
     saveToDriveBtn.disabled = true;
     log('☁️ Uploading EPUB to Google Drive...');
     const formData = new FormData();
-    formData.append('file', generatedEpubBlob, `${novelData.metadata.title}.epub`);
+    formData.append('file', generatedEpubBlob, `${getTranslatedTitle()}.epub`);
     formData.append('folder', GOOGLE_DRIVE_EPUB_FOLDER);
     const res = await fetch(`${WORKER_URL}/api/saveEpubToGoogleDrive`, { method: 'POST', body: formData });
     const result = await res.json();
