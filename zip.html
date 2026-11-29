@@ -36,17 +36,21 @@
     .view-section.active { display: block; }
 
     /* Metadata View */
-    .meta-card { border: 1px solid #eee; padding: 20px; border-radius: 8px; margin-bottom: 20px; }
-    .meta-title { font-size: 1.5em; font-weight: bold; margin-bottom: 10px; }
-    .meta-desc { white-space: pre-wrap; margin-bottom: 20px; }
-    .other-works-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px; margin-top: 20px; }
-    .work-item { border: 1px solid #eee; padding: 10px; border-radius: 6px; text-align: center; }
-    .work-img { max-width: 100%; height: auto; border-radius: 4px; margin-bottom: 10px; }
+    .meta-card { border: 1px solid #eee; padding: 20px; border-radius: 8px; margin-bottom: 20px; background: #fafafa; }
+    .form-group { margin-bottom: 15px; }
+    .form-group label { display: block; font-weight: bold; margin-bottom: 5px; color: #555; }
+    .form-group input, .form-group textarea { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; box-sizing: border-box; font-family: inherit; }
+    .form-group textarea { height: 100px; resize: vertical; }
+
+    .other-works-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 20px; margin-top: 20px; }
+    .work-item { border: 1px solid #eee; padding: 15px; border-radius: 8px; background: #fff; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+    .work-img { width: 100%; height: 280px; object-fit: cover; border-radius: 4px; margin-bottom: 10px; background: #eee; }
+    .work-title { font-weight: bold; margin-bottom: 5px; font-size: 1.1em; }
+    .work-desc { font-size: 0.9em; color: #666; line-height: 1.4; }
     
     /* Chapter View */
     #translate-area { 
       background: #fff; 
-      /* No border/padding here to let GT feel native if needed, but container helps scroll */
       min-height: 400px; 
     }
     
@@ -87,14 +91,25 @@
 
   <!-- METADATA VIEW -->
   <div id="view-meta" class="view-section">
-    <div class="meta-card" translate="yes">
-      <div class="meta-title" id="disp-title"></div>
-      <div><strong>Author:</strong> <span id="disp-author"></span></div>
-      <div><strong>Status:</strong> <span id="disp-status"></span></div>
-      <div><strong>Genres:</strong> <span id="disp-genres"></span></div>
-      <hr>
-      <h3>Description</h3>
-      <div class="meta-desc" id="disp-desc"></div>
+    <div class="meta-card">
+      <h2 style="margin-top:0;">Book Metadata (Editable)</h2>
+      <div class="form-group">
+        <label>Title:</label>
+        <input type="text" id="edit-title">
+      </div>
+      <div class="form-group">
+        <label>Author:</label>
+        <input type="text" id="edit-author">
+      </div>
+      <div class="form-group">
+        <label>Genre:</label>
+        <input type="text" id="edit-genre">
+      </div>
+      <div class="form-group">
+        <label>Description:</label>
+        <textarea id="edit-desc"></textarea>
+      </div>
+      <button id="btnSaveMeta" class="success">💾 Save Metadata</button>
     </div>
 
     <h3>Other Works by Author</h3>
@@ -126,7 +141,7 @@
  * STATE
  */
 let novelData = null;
-let mediaFiles = {}; // filename -> Blob/DataURI
+let mediaFiles = {}; // filename -> DataURI
 let currentBatchStart = 0;
 const BATCH_SIZE = 50; 
 let totalChapters = 0;
@@ -140,7 +155,14 @@ const logArea = document.getElementById('log-area');
 const btnSaveNext = document.getElementById('btnSaveNext');
 const btnCheck = document.getElementById('btnCheckChinese');
 const btnEpub = document.getElementById('btnCreateEpub');
+const btnSaveMeta = document.getElementById('btnSaveMeta');
 const mainTabs = document.getElementById('mainTabs');
+
+// Inputs
+const inpTitle = document.getElementById('edit-title');
+const inpAuthor = document.getElementById('edit-author');
+const inpGenre = document.getElementById('edit-genre');
+const inpDesc = document.getElementById('edit-desc');
 
 function log(msg) {
   const time = new Date().toLocaleTimeString();
@@ -166,8 +188,8 @@ zipInput.addEventListener('change', async (e) => {
     novelData = JSON.parse(jsonText);
     totalChapters = novelData.chapters.length;
 
-    // Process Media (Convert Blobs to Data URIs for offline display/EPUB)
-    log("Processing images...");
+    // Process Media (Convert Blobs to Data URIs)
+    log("Processing images from media/ folder...");
     const mediaFolder = zip.folder("media");
     if (mediaFolder) {
       const promises = [];
@@ -181,20 +203,23 @@ zipInput.addEventListener('change', async (e) => {
       });
       await Promise.all(promises);
     }
+    log(`Found ${Object.keys(mediaFiles).length} media files.`);
 
     log(`Loaded: ${novelData.novel.title} (${totalChapters} chapters)`);
     statusEl.textContent = `Loaded: ${novelData.novel.title}`;
     progressBar.style.display = 'block';
     progressBar.max = totalChapters;
     
-    // Render Metadata
-    renderMetadata();
+    // Render Metadata Inputs
+    renderMetadataInputs();
+    renderOtherWorks();
     
     // Enable UI
     mainTabs.style.display = 'flex';
     btnSaveNext.disabled = false;
     btnCheck.disabled = false;
     btnEpub.disabled = false;
+    btnSaveMeta.disabled = false;
     
     // Initial Render of Chapters
     renderBatch(0);
@@ -208,14 +233,26 @@ zipInput.addEventListener('change', async (e) => {
 /**
  * 2. RENDER METADATA
  */
-function renderMetadata() {
+function renderMetadataInputs() {
   const n = novelData.novel;
-  document.getElementById('disp-title').textContent = n.title;
-  document.getElementById('disp-author').textContent = n.author;
-  document.getElementById('disp-status').textContent = "Completed"; // Default or parse if available
-  document.getElementById('disp-genres').textContent = n.category;
-  document.getElementById('disp-desc').textContent = n.description;
+  inpTitle.value = n.title;
+  inpAuthor.value = n.author;
+  inpGenre.value = n.category;
+  inpDesc.value = n.description;
+}
 
+// Save Metadata Button
+btnSaveMeta.addEventListener('click', () => {
+  if(!novelData) return;
+  novelData.novel.title = inpTitle.value;
+  novelData.novel.author = inpAuthor.value;
+  novelData.novel.category = inpGenre.value;
+  novelData.novel.description = inpDesc.value;
+  log("✅ Metadata updated locally.");
+  alert("Metadata saved! This will be used for the EPUB.");
+});
+
+function renderOtherWorks() {
   const owContainer = document.getElementById('disp-otherworks');
   owContainer.innerHTML = '';
   
@@ -224,25 +261,26 @@ function renderMetadata() {
       const div = document.createElement('div');
       div.className = 'work-item';
       
-      // Resolve cover image
+      // Resolve cover image from mediaFiles map
       let imgSrc = '';
       if (work.cover && mediaFiles[work.cover]) {
         imgSrc = mediaFiles[work.cover];
       } else if (work.cover) {
-        imgSrc = work.cover; // Fallback to URL if not in zip
+        // Fallback if path doesn't match exactly or isn't in zip
+        imgSrc = work.cover; 
       }
 
-      const imgHtml = imgSrc ? `<img src="${imgSrc}" class="work-img">` : '';
+      const imgHtml = imgSrc ? `<img src="${imgSrc}" class="work-img">` : '<div class="work-img" style="display:flex;align-items:center;justify-content:center;color:#999;">No Cover</div>';
       
       div.innerHTML = `
         ${imgHtml}
-        <div style="font-weight:bold; margin-bottom:5px;">${work.title}</div>
-        <div style="font-size:0.9em; color:#666; text-align:left;">${work.description || ''}</div>
+        <div class="work-title">${work.title}</div>
+        <div class="work-desc">${work.description || ''}</div>
       `;
       owContainer.appendChild(div);
     });
   } else {
-    owContainer.innerHTML = '<p>No other works found.</p>';
+    owContainer.innerHTML = '<p>No other works found in JSON.</p>';
   }
 }
 
@@ -265,7 +303,6 @@ function renderBatch(startIndex) {
     if (!ch) continue;
 
     // Clean content: strip existing HTML tags to ensure clean translation blocks
-    // We re-wrap in <p> later.
     const rawText = ch.content ? ch.content.replace(/<[^>]+>/g, '') : "";
     const lines = rawText.split('\n').filter(l => l.trim().length > 0);
     
@@ -401,19 +438,24 @@ btnEpub.addEventListener('click', async () => {
     // Prepare Data for Generator
     // Convert Main Cover to Data URI if it exists in mediaFiles
     let coverDataUri = null;
+    // Try common names for main cover
     if (novelData.novel.cover && mediaFiles[novelData.novel.cover]) {
       coverDataUri = mediaFiles[novelData.novel.cover];
+    } else if (mediaFiles['media/cover.jpg']) {
+      coverDataUri = mediaFiles['media/cover.jpg'];
+    } else if (mediaFiles['cover.jpg']) {
+      coverDataUri = mediaFiles['cover.jpg'];
     }
 
     const epubData = {
       metadata: {
-        title: novelData.novel.title,
+        title: novelData.novel.title, // Uses the potentially translated title
         author: novelData.novel.author,
         description: novelData.novel.description || "",
         genres: [novelData.novel.category],
         status: "Completed",
         cover: coverDataUri,
-        otherworks: novelData.otherWorks || [] // Pass other works for TOC/Info page
+        otherworks: novelData.otherWorks || []
       },
       chapters: novelData.chapters.map(c => ({
         title: c.title,
@@ -427,8 +469,10 @@ btnEpub.addEventListener('click', async () => {
     
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
+    // Use translated title for filename
+    const safeTitle = novelData.novel.title.replace(/[^a-z0-9]/gi, '_');
     a.href = url;
-    a.download = `${novelData.novel.title.replace(/[^a-z0-9]/gi, '_')}.epub`;
+    a.download = `${safeTitle}.epub`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -449,7 +493,6 @@ window.switchTab = function(tabName) {
   document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
   
   document.getElementById(`view-${tabName}`).classList.add('active');
-  // Find button index roughly
   const btns = document.querySelectorAll('.tab-btn');
   if(tabName === 'meta') btns[0].classList.add('active');
   if(tabName === 'chapters') btns[1].classList.add('active');
@@ -513,7 +556,6 @@ class EpubGenerator {
     let coverFileName = '';
     if (this.novelData.metadata.cover) {
       try {
-        // Handle Data URI or Blob
         let blob;
         if (this.novelData.metadata.cover.startsWith('data:')) {
            const res = await fetch(this.novelData.metadata.cover);
@@ -545,9 +587,12 @@ class EpubGenerator {
     /* 5. Information Page (Includes Other Works) */
     let otherWorksHtml = '';
     if (this.novelData.metadata.otherworks && this.novelData.metadata.otherworks.length) {
-      otherWorksHtml = `<h3>Other Works</h3><ul>`;
+      otherWorksHtml = `<h3>Other Works</h3><ul style="list-style:none; padding:0;">`;
       this.novelData.metadata.otherworks.forEach(w => {
-        otherWorksHtml += `<li><strong>${escapeHTMLContent(w.title)}</strong>: ${escapeHTMLContent(w.description || '')}</li>`;
+        otherWorksHtml += `<li style="margin-bottom:15px; border-bottom:1px solid #eee; padding-bottom:10px;">
+          <strong>${escapeHTMLContent(w.title)}</strong><br/>
+          <small>${escapeHTMLContent(w.description || '')}</small>
+        </li>`;
       });
       otherWorksHtml += `</ul>`;
     }
@@ -569,9 +614,9 @@ class EpubGenerator {
     toc.push({ id: 'info-page', href: 'info.xhtml', title: 'Information' });
 
     /* 6. TOC Page (Clickable Links) */
-    let tocLinksHtml = '<ul>';
+    let tocLinksHtml = '<ul style="list-style:none; padding:0;">';
     this.novelData.chapters.forEach((ch, idx) => {
-      tocLinksHtml += `<li><a href="chap${idx + 1}.xhtml">${escapeHTMLContent(ch.title)}</a></li>`;
+      tocLinksHtml += `<li style="margin-bottom:5px;"><a href="chap${idx + 1}.xhtml">${escapeHTMLContent(ch.title)}</a></li>`;
     });
     tocLinksHtml += '</ul>';
 
