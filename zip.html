@@ -130,12 +130,40 @@ function hasChinese(text) {
   return /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/.test(text || '');
 }
 function splitParagraphsFromContent(html) {
+  if (!html) return [];
+
   const tmp = document.createElement('div');
-  tmp.innerHTML = html || '';
+  tmp.innerHTML = html;
+
+  // 1) Structured <p>…</p> content
   const ps = Array.from(tmp.querySelectorAll('p'))
     .map(p => (p.textContent || '').trim())
     .filter(Boolean);
-  return ps.length ? ps : (html ? [tmp.textContent.trim()] : []);
+  if (ps.length) return ps;
+
+  // 2) Plain text (crawler stores \n-separated paragraphs)
+  //    Split on newlines first, then trim & drop empties.
+  const raw = tmp.textContent || '';
+  const lines = raw
+    .split(/\r?\n+/)
+    .map(l => l.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean);
+
+  if (lines.length > 1) return lines;
+
+  // 3) Single-line fallback: also try splitting on Chinese/English sentence-
+  //    ending punctuation followed by optional closing quote, when it's long.
+  if (lines.length === 1 && lines[0].length > 0) {
+    const whole = lines[0];
+    if (whole.length < 120) return [whole];
+    const parts = whole
+      .split(/(?<=[。！？!?」』])\s*/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    return parts.length > 1 ? parts : [whole];
+  }
+
+  return [];
 }
 function rebuildHtmlFromParagraphs(paras) {
   return paras.filter(Boolean).map(p => `<p>${esc(p)}</p>`).join('\n');
