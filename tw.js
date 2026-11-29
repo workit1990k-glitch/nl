@@ -3,7 +3,7 @@
 
     const CONFIG = {
         bookUrl: null,
-        requestDelay: 500,
+        requestDelay: 1000,
         zipName: null,
     };
 
