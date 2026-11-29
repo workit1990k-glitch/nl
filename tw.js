@@ -153,21 +153,24 @@
 
         try {
             // 1. Book URL
-            let bookUrl = CONFIG.bookUrl;
-            if (!bookUrl) {
-                const navLink = document.querySelector('div.booknav2 a[href*="/book/"]');
-                if (navLink) bookUrl = navLink.href;
-            }
-            if (!bookUrl) {
-                const m = location.href.match(/\/book\/(\d+)\.html/);
-                if (m) bookUrl = `https://twkan.com/book/${m[1]}.html`;
-            }
-            if (!bookUrl) {
-                const m = location.href.match(/\/txt\/(\d+)\//);
-                if (m) bookUrl = `https://twkan.com/book/${m[1]}.html`;
-            }
-            if (!bookUrl) throw new Error('Could not determine book URL. Navigate to a book page first.');
-            log(`📚 ${bookUrl}`);
+// NEW
+let bookUrl = CONFIG.bookUrl;
+if (!bookUrl) {
+    const navLink = document.querySelector('div.booknav2 a[href*="/book/"]');
+    if (navLink) bookUrl = navLink.href;
+}
+if (!bookUrl) {
+    for (const re of [
+        /\/book\/(\d+)(?:[\/.]|$)/,
+        /\/txt\/(\d+)(?:\/|$)/,
+        /\/(\d+)\.html(?:[?#]|$)/,
+        /\/(\d+)(?:\/|$)/,
+    ]) {
+        const m = location.href.match(re);
+        if (m) { bookUrl = `https://twkan.com/book/${m[1]}.html`; break; }
+    }
+}
+if (!bookUrl) throw new Error(`Could not determine book URL from ${location.href}.`);
 
             // 2. Book page
             const bookDoc = await fetchDoc(bookUrl);
