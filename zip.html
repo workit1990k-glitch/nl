@@ -288,15 +288,16 @@ function buildBatchObjects(start, end) {
       });
     }
 
-    arr.push({
-      _index: -1,
-      _isMeta: true,
-      _titleRaw: m.title,
-      _authorRaw: m.author,
-      _categoryRaw: m.category || '',
-      _genresRaw: (m.genres || []).join(', '),
-      _paragraphs: metaParas
-    });
+arr.push({
+  _index: -1,
+  _isMeta: true,
+  _titleRaw: m.title,
+  _authorRaw: m.author,
+  _categoryRaw: m.category || '',
+  _genresRaw: (m.genres || []).join(', '),
+  _wordCountRaw: m.wordCount || '',
+  _paragraphs: metaParas
+});
   }
 
   for (let i = start; i < end; i++) {
@@ -351,10 +352,11 @@ function renderTranslationBatchToConsole(batch, startIndex) {
         return wrap;
       };
 
-      metaDiv.appendChild(mkField('Title', ch._titleRaw, 'meta-title'));
-      metaDiv.appendChild(mkField('Author', ch._authorRaw, 'meta-author'));
-      if (ch._categoryRaw) metaDiv.appendChild(mkField('Category', ch._categoryRaw, 'meta-category'));
-      if (ch._genresRaw)   metaDiv.appendChild(mkField('Genres', ch._genresRaw, 'meta-genres'));
+    metaDiv.appendChild(mkField('Title', ch._titleRaw, 'meta-title'));
+metaDiv.appendChild(mkField('Author', ch._authorRaw, 'meta-author'));
+if (ch._categoryRaw)  metaDiv.appendChild(mkField('Category',   ch._categoryRaw,  'meta-category'));
+if (ch._genresRaw)    metaDiv.appendChild(mkField('Genres',     ch._genresRaw,    'meta-genres'));
+if (ch._wordCountRaw) metaDiv.appendChild(mkField('Word Count', ch._wordCountRaw, 'meta-wordcount'));
 
       // description + other-work lines
       if (ch._paragraphs.length) {
@@ -427,11 +429,20 @@ function extractAndSaveTranslatedBatch(start, end) {
   const metaEl = consoleTranslate.querySelector('.visible-ch.meta-block');
   if (metaEl) {
     const getVal = cls => metaEl.querySelector('.' + cls)?.textContent.trim() || '';
-    const newTitle  = getVal('meta-title');
-    const newAuthor = getVal('meta-author');
+const newTitle     = getVal('meta-title');
+const newAuthor    = getVal('meta-author');
+const newCategory  = getVal('meta-category');
+const newGenres    = getVal('meta-genres');
+const newWordCount = getVal('meta-wordcount');
 
-    if (newTitle)  novelData.metadata.translatedTitle  = newTitle;
-    if (newAuthor) novelData.metadata.translatedAuthor = newAuthor;
+if (newTitle)     novelData.metadata.translatedTitle     = newTitle;
+if (newAuthor)    novelData.metadata.translatedAuthor    = newAuthor;
+if (newCategory)  novelData.metadata.translatedCategory  = newCategory;
+if (newWordCount) novelData.metadata.translatedWordCount = newWordCount;
+if (newGenres) {
+  novelData.metadata.translatedGenres = newGenres
+    .split(/,\s*/).map(s => s.trim()).filter(Boolean);
+}
 
     // Paragraphs: first = description, remaining map to other-works titles/descriptions
     const paraEls = metaEl.querySelectorAll('.translatable.para[data-index="-1"]');
@@ -556,11 +567,14 @@ function checkTranslation() {
 
   // Also check metadata
   const m = novelData.metadata;
-  const metaHasChinese = hasChinese(
-    (m.translatedTitle || m.title) + ' ' +
-    (m.translatedAuthor || m.author) + ' ' +
-    (m.translatedDescription || m.description)
-  );
+const metaHasChinese = hasChinese(
+  (m.translatedTitle || m.title) + ' ' +
+  (m.translatedAuthor || m.author) + ' ' +
+  (m.translatedDescription || m.description) + ' ' +
+  (m.translatedCategory || m.category || '') + ' ' +
+  (m.translatedWordCount || m.wordCount || '') + ' ' +
+  ((m.translatedGenres || m.genres || []).join(', '))
+);
 
   if (!chineseChapters.length && !metaHasChinese) {
     log('✅ No Chinese characters detected!', 'green');
@@ -582,8 +596,9 @@ function checkTranslation() {
       _index: -1, _isMeta: true,
       _titleRaw: m.translatedTitle || m.title,
       _authorRaw: m.translatedAuthor || m.author,
-      _categoryRaw: m.category || '',
-      _genresRaw: (m.genres || []).join(', '),
+_categoryRaw: m.translatedCategory || m.category || '',
+_genresRaw:   (m.translatedGenres || m.genres || []).join(', '),
+      _wordCountRaw: m.translatedWordCount || m.wordCount || '',
       _paragraphs: otherParas
     });
   }
@@ -765,9 +780,14 @@ async function createEpubBlob() {
   const meta = novelData.metadata;
   if (!meta.title) throw new Error('No title');
 
-  const TITLE  = meta.translatedTitle       || meta.title;
-  const AUTHOR = meta.translatedAuthor      || meta.author;
-  const DESC   = meta.translatedDescription || meta.description;
+const TITLE     = meta.translatedTitle     || meta.title;
+const AUTHOR    = meta.translatedAuthor    || meta.author;
+const DESC      = meta.translatedDescription || meta.description;
+const CATEGORY  = meta.translatedCategory  || meta.category   || '';
+const WORDCOUNT = meta.translatedWordCount || meta.wordCount  || '';
+const GENRES    = (meta.translatedGenres && meta.translatedGenres.length)
+                  ? meta.translatedGenres
+                  : (meta.genres || []);
 
   const zip = new JSZip();
 
@@ -860,7 +880,6 @@ async function createEpubBlob() {
   }
 
   // ---- Info page ----
-  const genresArr = Array.isArray(meta.genres) ? meta.genres : [];
   const infoPage = `<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
@@ -868,9 +887,9 @@ async function createEpubBlob() {
 <body>
   <h1>${escapeXML(TITLE)}</h1>
   <p><strong>Author:</strong> ${escapeHTMLContent(AUTHOR)}</p>
-  ${meta.category ? `<p><strong>Category:</strong> ${escapeXML(meta.category)}</p>` : ''}
-  ${meta.wordCount ? `<p><strong>Word Count:</strong> ${escapeXML(meta.wordCount)}</p>` : ''}
-  ${genresArr.length ? `<p><strong>Genres:</strong> ${genresArr.map(escapeHTMLContent).join(', ')}</p>` : ''}
+  ${CATEGORY  ? `<p><strong>Category:</strong> ${escapeHTMLContent(CATEGORY)}</p>` : ''}
+  ${WORDCOUNT ? `<p><strong>Word Count:</strong> ${escapeXML(WORDCOUNT)}</p>` : ''}
+  ${GENRES.length ? `<p><strong>Genres:</strong> ${GENRES.map(escapeHTMLContent).join(', ')}</p>` : ''}
   ${meta.sourceUrl ? `<p><strong>Source:</strong> <a href="${escapeXML(meta.sourceUrl)}">${escapeXML(meta.sourceUrl)}</a></p>` : ''}
 
   ${DESC ? `<h3>Description</h3><p>${escapeHTMLContent(DESC)}</p>` : ''}
@@ -897,22 +916,28 @@ async function createEpubBlob() {
   toc.push({ id: 'info-page', href: 'info.xhtml', title: 'Information' });
 
   // ---- Chapters (h1 + one <p> per paragraph) ----
-  const validChapters = novelData.chapters.filter(ch => ch.status !== 'missing' && ch.content?.trim());
-  validChapters.forEach((ch, idx) => {
-    const file = `chap${idx + 1}.xhtml`;
-    const processedContent = escapeHTMLContent(ch.content || '');
-    const html = `<?xml version="1.0" encoding="utf-8"?>
+const validChapters = novelData.chapters.filter(ch => ch.status !== 'missing' && ch.content?.trim());
+validChapters.forEach((ch, idx) => {
+  const file = `chap${idx + 1}.xhtml`;
+
+  // Guarantee one <p> per paragraph, regardless of how ch.content was stored
+  const paragraphs = splitParagraphsFromContent(ch.content);
+  const bodyHtml = paragraphs
+    .map(p => `  <p>${escapeHTMLContent(p)}</p>`)
+    .join('\n');
+
+  const html = `<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head><title>${escapeHTMLContent(ch.title)}</title><meta charset="utf-8"/></head>
 <body>
   <h1>${escapeHTMLContent(ch.title)}</h1>
-  ${processedContent}
+${bodyHtml}
 </body>
 </html>`;
-    oebps.file(file, html);
-    toc.push({ id: `ch-${idx+1}`, href: file, title: escapeHTMLContent(ch.title) });
-  });
+  oebps.file(file, html);
+  toc.push({ id: `ch-${idx+1}`, href: file, title: escapeHTMLContent(ch.title) });
+});
 
   // ---- NCX ----
   const ncx = `<?xml version="1.0" encoding="utf-8"?>
@@ -940,8 +965,8 @@ async function createEpubBlob() {
     <dc:title>${escapeHTMLContent(TITLE)}</dc:title>
     <dc:creator>${escapeHTMLContent(AUTHOR)}</dc:creator>
     <dc:language>en</dc:language>
-    ${genresArr.map(g => `<dc:subject>${escapeHTMLContent(g)}</dc:subject>`).join('\n')}
-    <dc:identifier id="BookId">urn:uuid:${crypto.randomUUID()}</dc:identifier>
+${GENRES.map(g => `<dc:subject>${escapeHTMLContent(g)}</dc:subject>`).join('\n')}
+<dc:identifier id="BookId">urn:uuid:${crypto.randomUUID()}</dc:identifier>
     <dc:description>${escapeHTMLContent(DESC || '')}</dc:description>
     <meta property="dcterms:modified">${new Date().toISOString()}</meta>
     <meta property="nav">toc.ncx</meta>
