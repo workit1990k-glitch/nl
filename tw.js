@@ -21,7 +21,6 @@
         return resp.blob();
     };
 
-    // Extract chapter text preserving paragraph breaks, stripping obfuscation
     const extractChapterText = (container) => {
         if (!container) return '';
         const clone = container.cloneNode(true);
@@ -45,11 +44,9 @@
             .replace(/\u00A0/g, ' ')
             .replace(/\u2002|\u2003|\u2009|\u200A|\u200B/g, ' ');
 
-        // Normalize each line; drop lines that are just punctuation/leftover ad dots
         text = text
             .split('\n')
             .map(line => line.replace(/[ \t]+/g, ' ').trim())
-            // Drop lines that are only dots/spaces (leftover ad artifacts)
             .filter(line => line.length > 0 && !/^[.\s·．]+$/.test(line))
             .join('\n');
 
@@ -145,6 +142,44 @@
         return new Blob([out], { type: 'application/zip' });
     };
 
+    // ====== FIX A: call LoadMore() exactly ONCE, then wait for DOM to stabilize ======
+    const expandLiveToc = async () => {
+        const btn = document.querySelector('#loadmore');
+        if (!btn) {
+            appendLog('ℹ️ No #loadmore button — TOC already expanded.');
+            return;
+        }
+
+        const before = document.querySelectorAll('#allchapter ul li a').length;
+        log(`🔄 Clicking LoadMore() once (currently ${before} chapters)...`);
+
+        // Call once — use the page's own function if available, else click the button
+        if (typeof window.LoadMore === 'function') {
+            try { window.LoadMore(); } catch (e) { btn.click(); }
+        } else {
+            btn.click();
+        }
+
+        // Wait until chapter count stops changing for a couple of polls (or timeout)
+        let last = before;
+        let stablePolls = 0;
+        const start = Date.now();
+        const MAX_WAIT = 60000;   // 60s hard ceiling
+        while (Date.now() - start < MAX_WAIT) {
+            await sleep(500);
+            const now = document.querySelectorAll('#allchapter ul li a').length;
+            if (now !== last) {
+                last = now;
+                stablePolls = 0;
+                log(`🔄 Expanding: ${now} chapters...`);
+            } else {
+                stablePolls++;
+                if (stablePolls >= 6) break;   // 3s of no change → assume done
+            }
+        }
+        appendLog(`✅ TOC expanded: ${before} → ${last} chapters.`);
+    };
+
     // ====== MAIN ======
     const run = async () => {
         goBtn.disabled = true;
@@ -152,68 +187,64 @@
         setProgress(0);
 
         try {
-            // 1. Book URL
-// NEW
-let bookUrl = CONFIG.bookUrl;
-if (!bookUrl) {
-    const navLink = document.querySelector('div.booknav2 a[href*="/book/"]');
-    if (navLink) bookUrl = navLink.href;
-}
-if (!bookUrl) {
-    for (const re of [
-        /\/book\/(\d+)(?:[\/.]|$)/,
-        /\/txt\/(\d+)(?:\/|$)/,
-        /\/(\d+)\.html(?:[?#]|$)/,
-        /\/(\d+)(?:\/|$)/,
-    ]) {
-        const m = location.href.match(re);
-        if (m) { bookUrl = `https://twkan.com/book/${m[1]}.html`; break; }
-    }
-}
-if (!bookUrl) throw new Error(`Could not determine book URL from ${location.href}.`);
+            // 1. Determine book URL (handles /book/<id>.html, /book/<id>/index.html, /txt/<id>/...)
+            let bookUrl = CONFIG.bookUrl;
+            if (!bookUrl) {
+                const navLink = document.querySelector('div.booknav2 a[href*="/book/"]');
+                if (navLink) bookUrl = navLink.href;
+            }
+            if (!bookUrl) {
+                let m = location.href.match(/\/book\/(\d+)\.html/);
+                if (!m) m = location.href.match(/\/book\/(\d+)\/index\.html/);
+                if (!m) m = location.href.match(/\/txt\/(\d+)\//);
+                if (m) bookUrl = `https://twkan.com/book/${m[1]}.html`;
+            }
+            if (!bookUrl) throw new Error('Could not determine book URL. Navigate to a book page first.');
+            log(`📚 ${bookUrl}`);
 
-            // 2. Book page
+            // 2. ALWAYS fetch the book page for metadata (works from TOC page too)
             const bookDoc = await fetchDoc(bookUrl);
             await sleep(CONFIG.requestDelay);
 
             // 3. Metadata
+            let title = 'Unknown', author = 'Unknown', authorUrl = null,
+                category = 'Unknown', coverUrl = null, description = '',
+                wordCount = '', chapterCount = 0;
+
             const booknav = bookDoc.querySelector('.booknav2');
-            if (!booknav) throw new Error('booknav2 not found.');
+            if (booknav) {
+                const titleEl = booknav.querySelector('h1 a');
+                if (titleEl) title = cleanInline(titleEl.textContent);
 
-            const titleEl = booknav.querySelector('h1 a');
-            const title = titleEl ? cleanInline(titleEl.textContent) : 'Unknown';
+                const authorEl = booknav.querySelector('p a[href*="/author/"]');
+                if (authorEl) { author = cleanInline(authorEl.textContent); authorUrl = authorEl.href; }
 
-            const authorEl = booknav.querySelector('p a[href*="/author/"]');
-            const author = authorEl ? cleanInline(authorEl.textContent) : 'Unknown';
-            const authorUrl = authorEl ? authorEl.href : null;
+                const categoryEl = booknav.querySelector('p a[href*="/novels/class/"]');
+                if (categoryEl) category = cleanInline(categoryEl.textContent);
 
-            const categoryEl = booknav.querySelector('p a[href*="/novels/class/"]');
-            const category = categoryEl ? cleanInline(categoryEl.textContent) : 'Unknown';
+                const coverImg = bookDoc.querySelector('.bookimg2 .bookcover img');
+                if (coverImg) coverUrl = coverImg.getAttribute('data-src') || coverImg.src;
 
-            const coverImg = bookDoc.querySelector('.bookimg2 .bookcover img');
-            const coverUrl = coverImg ? (coverImg.getAttribute('data-src') || coverImg.src) : null;
-
-            // Description + word/chapter count from #tab_info
-            let description = '', wordCount = '', chapterCount = 0;
-            const tabInfo = bookDoc.querySelector('#tab_info');
-            if (tabInfo) {
-                tabInfo.querySelectorAll('.infolist li').forEach(li => {
-                    const span = li.querySelector('span');
-                    const label = span ? span.textContent.trim() : '';
-                    const val = cleanInline(li.textContent.replace(label, ''));
-                    if (label.includes('字')) wordCount = val;           // e.g. 326.24萬字
-                    if (label.includes('章')) {
-                        const m = val.match(/([\d,]+)/);
-                        if (m) chapterCount = parseInt(m[1].replace(/,/g, ''), 10);
-                    }
-                });
-                const navtxt = tabInfo.querySelector('.navtxt p');
-                if (navtxt) description = cleanInline(navtxt.textContent);
+                const tabInfo = bookDoc.querySelector('#tab_info');
+                if (tabInfo) {
+                    tabInfo.querySelectorAll('.infolist li').forEach(li => {
+                        const span = li.querySelector('span');
+                        const label = span ? span.textContent.trim() : '';
+                        const val = cleanInline(li.textContent.replace(label, ''));
+                        if (label.includes('字')) wordCount = val;
+                        if (label.includes('章')) {
+                            const m = val.match(/([\d,]+)/);
+                            if (m) chapterCount = parseInt(m[1].replace(/,/g, ''), 10);
+                        }
+                    });
+                    const navtxt = tabInfo.querySelector('.navtxt p');
+                    if (navtxt) description = cleanInline(navtxt.textContent);
+                }
             }
 
             log(`📖 ${title} | ✍️ ${author} | 📂 ${category}\n📊 ${wordCount} | 📑 ${chapterCount} chapters`);
 
-            // 4. Author page — other works with title + description
+            // 4. Author page — other works
             let otherWorks = [];
             if (authorUrl) {
                 try {
@@ -222,36 +253,23 @@ if (!bookUrl) throw new Error(`Could not determine book URL from ${location.href
                     const workItems = authorDoc.querySelectorAll('#article_list_content li');
                     const seen = new Set();
                     workItems.forEach(li => {
-                 const allLinks = li.querySelectorAll('a[href*="/book/"]');
-    
-    // Find the one specifically inside .newnav h3
-    let h3a = null;
-    for (const link of allLinks) {
-        // Check if this link is inside .newnav
-        if (link.closest('.newnav')) {
-            h3a = link;
-            break;
-        }
-    }
-    
-    if (!h3a) return;
-    
-    const href = h3a.href;
-    if (seen.has(href)) return;
-    seen.add(href);
+                        let h3a = null;
+                        for (const link of li.querySelectorAll('a[href*="/book/"]')) {
+                            if (link.closest('.newnav')) { h3a = link; break; }
+                        }
+                        if (!h3a) return;
+                        const href = h3a.href;
+                        if (seen.has(href)) return;
+                        seen.add(href);
 
-    // Get title from the link text
-    let workTitle = cleanInline(h3a.textContent);
-    
-    // Fallback to img alt if needed
-    if (!workTitle) {
-        const img = li.querySelector('.imgbox img');
-        workTitle = img ? cleanInline(img.getAttribute('alt')) : '';
-    }
+                        let workTitle = cleanInline(h3a.textContent);
+                        if (!workTitle) {
+                            const img = li.querySelector('.imgbox img');
+                            workTitle = img ? cleanInline(img.getAttribute('alt')) : '';
+                        }
                         const descEl = li.querySelector('ol.ellipsis_2');
                         const workDescription = descEl ? cleanInline(descEl.textContent) : '';
 
-                        // Cover: prefer data-src (real image), fallback to src if not placeholder
                         const img = li.querySelector('img');
                         let workCover = '';
                         if (img) {
@@ -268,32 +286,31 @@ if (!bookUrl) throw new Error(`Could not determine book URL from ${location.href
                 }
             }
 
-            // 5. TOC
-            let tocUrl = null;
-            const moreBtn = bookDoc.querySelector('a.more-btn[href*="/index.html"]');
-            if (moreBtn) tocUrl = moreBtn.href;
-            if (!tocUrl) {
-                const m = bookUrl.match(/\/book\/(\d+)\.html/);
-                if (m) tocUrl = `https://twkan.com/book/${m[1]}/index.html`;
-            }
-            if (!tocUrl) throw new Error('Could not determine TOC URL.');
-            log(`📑 ${tocUrl}`);
+            // 5. TOC — prefer live page (so the single LoadMore() expansion is captured)
+            const onTocPage = /\/book\/\d+\/index\.html/.test(location.href);
 
-            const tocDoc = await fetchDoc(tocUrl);
-            await sleep(CONFIG.requestDelay);
-
-            let chapterEls = tocDoc.querySelectorAll('#allchapter ul li a');
-            if (chapterEls.length === 0) {
-                const loadMoreBtn = document.querySelector('#loadmore');
-                if (loadMoreBtn) {
-                    log('🔄 Clicking load more...');
-                    loadMoreBtn.click();
-                    await sleep(2500);
-                    const refreshed = await fetchDoc(tocUrl);
-                    chapterEls = refreshed.querySelectorAll('#allchapter ul li a');
+            let chapterSource;
+            if (onTocPage) {
+                log('📑 Using live TOC page. Expanding with one LoadMore() call...');
+                await expandLiveToc();
+                chapterSource = document;
+            } else {
+                let tocUrl = null;
+                const moreBtn = bookDoc.querySelector('a.more-btn[href*="/index.html"]');
+                if (moreBtn) tocUrl = moreBtn.href;
+                if (!tocUrl) {
+                    const m = bookUrl.match(/\/book\/(\d+)\.html/);
+                    if (m) tocUrl = `https://twkan.com/book/${m[1]}/index.html`;
                 }
+                if (!tocUrl) throw new Error('Could not determine TOC URL.');
+                log(`📑 ${tocUrl}`);
+                chapterSource = await fetchDoc(tocUrl);
+                await sleep(CONFIG.requestDelay);
             }
-            if (chapterEls.length === 0) chapterEls = bookDoc.querySelectorAll('#allchapter ul li a, .chapterlist li a');
+
+            let chapterEls = chapterSource.querySelectorAll('#allchapter ul li a');
+            if (chapterEls.length === 0)
+                chapterEls = chapterSource.querySelectorAll('#allchapter ul li a, .chapterlist li a');
 
             const allChapters = [];
             chapterEls.forEach(a => {
@@ -341,10 +358,8 @@ if (!bookUrl) throw new Error(`Could not determine book URL from ${location.href
                 }
             };
 
-            // Main cover -> cover
-            const mainCoverPath = await downloadCover(coverUrl, 'cover');
+            const mainCoverPath = coverUrl ? await downloadCover(coverUrl, 'cover') : null;
 
-            // Other works covers -> cover_1, cover_2, ...
             let idx = 0;
             for (const w of otherWorks) {
                 if (w.cover) {
@@ -419,5 +434,3 @@ if (!bookUrl) throw new Error(`Could not determine book URL from ${location.href
     goBtn.addEventListener('click', run);
     console.log('[NovelDL] UI injected.');
 })();
-
-
