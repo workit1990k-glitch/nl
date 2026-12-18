@@ -1,0 +1,14 @@
+{
+  "name": "json-to-epub",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/json-to-epub.js"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "axios": "^1.7.9",
+    "sharp": "^0.33.5"
+  }
+}
