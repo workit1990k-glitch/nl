@@ -1,0 +1,74 @@
+name: Build EPUB from JSON
+
+on:
+  workflow_dispatch:
+    inputs:
+      json_url:
+        description: "Direct URL to the JSON file"
+        required: true
+        type: string
+      name:
+        description: "Optional output name (defaults to JSON filename)"
+        required: false
+        type: string
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Download JSON
+        id: dl
+        run: |
+          set -e
+          URL="${{ github.event.inputs.json_url }}"
+          if [ -z "$URL" ]; then
+            echo "No json_url provided, skipping."
+            exit 0
+          fi
+          mkdir -p .inputs
+          # derive filename
+          FNAME="$(basename "${URL%%\?*}")"
+          if [ -z "$FNAME" ] || [ "$FNAME" = "/" ]; then FNAME="data.json"; fi
+          if [ -n "${{ github.event.inputs.name }}" ]; then
+            FNAME="${{ github.event.inputs.name }}.json"
+          fi
+          echo "FNAME=$FNAME" >> "$GITHUB_OUTPUT"
+          curl -fsSL "$URL" -o ".inputs/$FNAME"
+          echo "Downloaded .inputs/$FNAME ($(wc -c < .inputs/$FNAME) bytes)"
+
+      - name: Build EPUB
+        run: node scripts/json-to-epub.js ".inputs/${{ steps.dl.outputs.FNAME }}"
+
+      - name: Commit EPUB into data/
+        run: |
+          set -e
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "Add EPUB: ${{ steps.dl.outputs.FNAME }}"
+            git push
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: epub-${{ steps.dl.outputs.FNAME }}
+          path: data/*.epub
