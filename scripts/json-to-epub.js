@@ -16,8 +16,6 @@ const CONCURRENCY = 6;
 /* ------------------------------------------------------------------ */
 /*  Small helpers                                                      */
 /* ------------------------------------------------------------------ */
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
 async function mapLimit(items, limit, fn) {
   const results = new Array(items.length);
   let i = 0;
@@ -40,7 +38,7 @@ function esc(s = "") {
     .replace(/'/g, "&#39;");
 }
 
-/** Strip HTML tags / <br> and normalise whitespace for plain-text TOC labels. */
+/** Strip HTML tags / <br> and normalise whitespace for plain-text labels. */
 function stripHtml(s = "") {
   return String(s)
     .replace(/<br\s*\/?>/gi, "\n")
@@ -56,13 +54,15 @@ function stripHtml(s = "") {
 }
 
 function slugify(s) {
-  return String(s)
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60) || "item";
+  return (
+    String(s)
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60) || "item"
+  );
 }
 
 function hashUrl(url) {
@@ -72,17 +72,6 @@ function hashUrl(url) {
 function titleOf(item) {
   const t = item.title || {};
   return t.english || t.romaji || t.native || `Item ${item.id}`;
-}
-
-function dateKey(item) {
-  // sort by startDate; fall back to endDate; then 0
-  const d = item.startDate || item.endDate || {};
-  if (!d.year) return 0;
-  return (
-    Number(d.year) * 10000 +
-    Number(d.month || 1) * 100 +
-    Number(d.day || 1)
-  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -97,7 +86,9 @@ async function downloadAndConvert(url) {
   try {
     const buf = await fs.readFile(cacheFile);
     if (buf.length > 0) return buf;
-  } catch { /* miss */ }
+  } catch {
+    /* miss */
+  }
 
   let original;
   try {
@@ -161,7 +152,7 @@ h1,h2,h3{font-family:"Trebuchet MS","Segoe UI",sans-serif;letter-spacing:.3px}
 a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 
-/* --- Header banner --- */
+/* --- Header banner (used by nav.xhtml) --- */
 .hero{
   padding:1.2em 1em;
   background:linear-gradient(135deg,var(--accent) 0%,var(--accent-2) 100%);
@@ -171,29 +162,25 @@ a:hover{text-decoration:underline}
 .hero h1{margin:0;font-size:1.6em;text-shadow:0 2px 6px rgba(0,0,0,.35)}
 .hero p{margin:.3em 0 0;opacity:.9;font-size:.9em}
 
-/* --- TOC index pages --- */
-.toc-wrap{padding:.8em}
-.toc-list{list-style:none;margin:0;padding:0}
-.toc-list li{
-  margin:.5em 0;padding:.6em .7em;
+/* --- nav.xhtml contents list --- */
+nav#toc{padding:.8em}
+nav#toc h1{font-size:1.3em;color:#fff;margin:.4em 0 .6em}
+nav#toc ol{list-style:none;margin:0;padding:0;counter-reset:navitem}
+nav#toc li{
+  counter-increment:navitem;
+  margin:.35em 0;padding:.5em .7em;
   background:var(--panel);
   border:1px solid var(--border);
-  border-radius:14px;
-  display:flex;gap:.8em;align-items:center;
+  border-radius:12px;
   box-shadow:0 2px 8px rgba(0,0,0,.25);
 }
-.toc-list li a{display:flex;gap:.8em;align-items:center;width:100%;color:var(--text)}
-.toc-thumb{
-  width:64px;height:90px;object-fit:cover;border-radius:10px;
-  border:2px solid var(--accent-2);flex:0 0 auto;background:#000;
+nav#toc li::before{
+  content:counter(navitem) ".";
+  color:var(--accent);
+  font-weight:700;
+  margin-right:.5em;
 }
-.toc-meta{display:flex;flex-direction:column;min-width:0}
-.toc-title{font-weight:700;color:var(--text)}
-.toc-sub{font-size:.78em;color:var(--muted)}
-.toc-badge{
-  display:inline-block;margin-top:.25em;padding:.1em .5em;
-  background:var(--accent);color:#fff;border-radius:999px;font-size:.7em;
-}
+nav#toc li a{color:var(--text)}
 
 /* --- Item detail pages --- */
 .item-page{padding:1em}
@@ -220,7 +207,6 @@ a:hover{text-decoration:underline}
 .facts{margin-top:1em;border-top:1px dashed var(--border);padding-top:.7em;
   font-size:.85em;color:var(--muted)}
 .facts div{margin:.2em 0}
-.back-link{display:inline-block;margin-top:1em;font-size:.85em}
 `;
 
 /* ------------------------------------------------------------------ */
@@ -241,40 +227,6 @@ ${body}
 </html>`;
 }
 
-function buildIndexPage({ heading, subheading, items, coverMap, orderLabel }) {
-  const rows = items
-    .map((it) => {
-      const cover = coverMap.get(it.id);
-      const imgTag = cover
-        ? `<img class="toc-thumb" src="images/${cover}" alt=""/>`
-        : `<span class="toc-thumb"></span>`;
-      const score =
-        it.averageScore != null
-          ? `<span class="toc-badge">★ ${esc(it.averageScore)}</span>`
-          : "";
-      const genres = (it.genres || []).slice(0, 3).join(" · ");
-      return `<li>
-  <a href="item-${it.id}.xhtml">
-    ${imgTag}
-    <span class="toc-meta">
-      <span class="toc-title">${esc(titleOf(it))}</span>
-      <span class="toc-sub">${esc(genres)}</span>
-      ${score}
-    </span>
-  </a>
-</li>`;
-    })
-    .join("\n");
-
-  return xhtmlPage(
-    heading,
-    `<div class="hero"><h1>${esc(heading)}</h1><p>${esc(subheading)}</p></div>
-<div class="toc-wrap"><ul class="toc-list">
-${rows}
-</ul></div>`
-  );
-}
-
 function buildItemPage(item, coverFile) {
   const t = item.title || {};
   const alt = t.english || t.romaji || t.native || "";
@@ -290,7 +242,8 @@ function buildItemPage(item, coverFile) {
     : "No description available.";
 
   const facts = [];
-  if (item.status) facts.push(`<div><strong>Status:</strong> ${esc(item.status)}</div>`);
+  if (item.status)
+    facts.push(`<div><strong>Status:</strong> ${esc(item.status)}</div>`);
   if (item.volumes != null)
     facts.push(`<div><strong>Volumes:</strong> ${esc(item.volumes)}</div>`);
   if (item.chapters != null)
@@ -334,11 +287,12 @@ function buildItemPage(item, coverFile) {
   <div class="item-card">
     ${coverTag}
     <h1 class="item-title">${esc(titleOf(item))}</h1>
-    <p class="item-native">${esc(t.native || "")}${t.romaji ? " — " + esc(t.romaji) : ""}</p>
+    <p class="item-native">${esc(t.native || "")}${
+      t.romaji ? " — " + esc(t.romaji) : ""
+    }</p>
     <div class="badges">${genres}${score}</div>
     <div class="synopsis">${esc(synopsis)}</div>
     <div class="facts">${facts.join("")}${staff}</div>
-    <a class="back-link" href="toc-alpha.xhtml">← Back to index</a>
   </div>
 </div>`
   );
@@ -347,6 +301,8 @@ function buildItemPage(item, coverFile) {
 /* ------------------------------------------------------------------ */
 /*  Main EPUB builder                                                  */
 /* ------------------------------------------------------------------ */
+const coverFiles = new Map(); // filename -> Buffer
+
 async function buildEpub(jsonPath, outEpubPath) {
   const raw = await fs.readFile(jsonPath, "utf8");
   const items = JSON.parse(raw);
@@ -364,48 +320,13 @@ async function buildEpub(jsonPath, outEpubPath) {
     console.log(`  ✓ ${fname} (${(buf.length / 1024).toFixed(1)} KB)`);
   });
 
-  // 2) Sort variants
+  // 2) Sort alphabetically (used for spine + NCX order)
   const byAlpha = [...items].sort((a, b) =>
     titleOf(a).localeCompare(titleOf(b), "en", { sensitivity: "base" })
   );
-  const byDate = [...items].sort((a, b) => dateKey(b) - dateKey(a));
-  const byPop = [...items].sort(
-    (a, b) => (b.popularity ?? 0) - (a.popularity ?? 0)
-  );
 
-  // 3) Build pages
+  // 3) Build item pages only
   const pages = new Map(); // filename -> xhtml
-  pages.set(
-    "toc-alpha.xhtml",
-    buildIndexPage({
-      heading: "All Titles (A → Z)",
-      subheading: "Sorted alphabetically",
-      items: byAlpha,
-      coverMap,
-      orderLabel: "alpha",
-    })
-  );
-  pages.set(
-    "toc-date.xhtml",
-    buildIndexPage({
-      heading: "Newest First",
-      subheading: "Sorted by start date",
-      items: byDate,
-      coverMap,
-      orderLabel: "date",
-    })
-  );
-  pages.set(
-    "toc-popularity.xhtml",
-    buildIndexPage({
-      heading: "Most Popular",
-      subheading: "Sorted by popularity",
-      items: byPop,
-      coverMap,
-      orderLabel: "pop",
-    })
-  );
-
   for (const item of items) {
     pages.set(
       `item-${item.id}.xhtml`,
@@ -425,14 +346,8 @@ async function buildEpub(jsonPath, outEpubPath) {
   const spine = [];
   const idFor = (fn) => "p-" + fn.replace(/[^a-zA-Z0-9]/g, "-");
 
-  // nav (epub3) pages
-  for (const fn of ["toc-alpha.xhtml", "toc-date.xhtml", "toc-popularity.xhtml"]) {
-    manifest.push(
-      `<item id="${idFor(fn)}" href="${fn}" media-type="application/xhtml+xml"/>`
-    );
-    spine.push(`<itemref idref="${idFor(fn)}"/>`);
-  }
-  for (const item of items) {
+  // item pages in alphabetical order (matches NCX)
+  for (const item of byAlpha) {
     const fn = `item-${item.id}.xhtml`;
     manifest.push(
       `<item id="${idFor(fn)}" href="${fn}" media-type="application/xhtml+xml"/>`
@@ -462,7 +377,7 @@ async function buildEpub(jsonPath, outEpubPath) {
   </spine>
 </package>`;
 
-  // 5) NCX (the 3 TOCs)
+  // 5) NCX — flat alphabetical list of item pages
   const navPoints = [];
   let playOrder = 1;
   const addNav = (label, src) => {
@@ -472,9 +387,6 @@ async function buildEpub(jsonPath, outEpubPath) {
 </navPoint>`);
     playOrder++;
   };
-  addNav("All Titles (A → Z)", "toc-alpha.xhtml");
-  addNav("Newest First", "toc-date.xhtml");
-  addNav("Most Popular", "toc-popularity.xhtml");
   for (const item of byAlpha) {
     addNav(titleOf(item), `item-${item.id}.xhtml`);
   }
@@ -493,16 +405,19 @@ async function buildEpub(jsonPath, outEpubPath) {
   </navMap>
 </ncx>`;
 
-  // 6) EPUB3 nav.xhtml
+  // 6) EPUB3 nav.xhtml — flat alphabetical list of item pages
   const nav = xhtmlPage(
     "Contents",
-    `<div class="hero"><h1>Contents</h1><p>Three ways to browse</p></div>
+    `<div class="hero"><h1>Contents</h1><p>${byAlpha.length} titles, A → Z</p></div>
 <nav epub:type="toc" id="toc" xmlns:epub="http://www.idpf.org/2007/ops">
-  <h2>Table of Contents</h2>
+  <h1>Table of Contents</h1>
   <ol>
-    <li><a href="toc-alpha.xhtml">All Titles (A → Z)</a></li>
-    <li><a href="toc-date.xhtml">Newest First</a></li>
-    <li><a href="toc-popularity.xhtml">Most Popular</a></li>
+    ${byAlpha
+      .map(
+        (it) =>
+          `<li><a href="item-${it.id}.xhtml">${esc(titleOf(it))}</a></li>`
+      )
+      .join("\n    ")}
   </ol>
 </nav>`
   );
@@ -514,15 +429,14 @@ async function buildEpub(jsonPath, outEpubPath) {
   </rootfiles>
 </container>`;
 
-  // 7) Zip it up
+  // 7) Zip it up (mimetype first, uncompressed per EPUB spec)
   const zip = new AdmZip();
-  zip.addFile("mimetype", Buffer.from("application/epub+zip", "utf8"));
+  zip.addFile("mimetype", Buffer.from("application/epub+zip", "utf8"), "", 0);
   zip.addFile("META-INF/container.xml", Buffer.from(container, "utf8"));
   zip.addFile("OEBPS/content.opf", Buffer.from(opf, "utf8"));
   zip.addFile("OEBPS/toc.ncx", Buffer.from(ncx, "utf8"));
   zip.addFile("OEBPS/nav.xhtml", Buffer.from(nav, "utf8"));
   zip.addFile("OEBPS/styles.css", Buffer.from(CSS, "utf8"));
-
   for (const [fn, xhtml] of pages) {
     zip.addFile(`OEBPS/${fn}`, Buffer.from(xhtml, "utf8"));
   }
@@ -531,29 +445,12 @@ async function buildEpub(jsonPath, outEpubPath) {
   }
 
   await fs.mkdir(path.dirname(outEpubPath), { recursive: true });
-  // EPUB spec: mimetype must be first, uncompressed
-  zip.writeZip(outEpubPath, (err) => {
-    if (err) throw err;
-  });
-
-  // Re-write with mimetype stored uncompressed (AdmZip doesn't honor it by default)
-  const z2 = new AdmZip();
-  z2.addFile("mimetype", Buffer.from("application/epub+zip", "utf8"), "", 0);
-  z2.addFile("META-INF/container.xml", Buffer.from(container, "utf8"));
-  z2.addFile("OEBPS/content.opf", Buffer.from(opf, "utf8"));
-  z2.addFile("OEBPS/toc.ncx", Buffer.from(ncx, "utf8"));
-  z2.addFile("OEBPS/nav.xhtml", Buffer.from(nav, "utf8"));
-  z2.addFile("OEBPS/styles.css", Buffer.from(CSS, "utf8"));
-  for (const [fn, xhtml] of pages) z2.addFile(`OEBPS/${fn}`, Buffer.from(xhtml, "utf8"));
-  for (const [fn, buf] of coverFiles) z2.addFile(`OEBPS/images/${fn}`, buf);
-  await fs.writeFile(outEpubPath, z2.toBuffer());
+  await fs.writeFile(outEpubPath, zip.toBuffer());
 }
 
 /* ------------------------------------------------------------------ */
 /*  Entry point                                                        */
 /* ------------------------------------------------------------------ */
-const coverFiles = new Map(); // filename -> Buffer
-
 async function main() {
   const jsonPath = process.argv[2];
   if (!jsonPath) {
