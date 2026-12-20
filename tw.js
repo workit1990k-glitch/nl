@@ -99,7 +99,7 @@
             #novel-downloader-ui button:disabled{background:#585b70;cursor:not-allowed}
             #novel-downloader-ui button#nd-continue{display:none;background:#f9e2af}
             #novel-downloader-ui button#nd-continue:hover{background:#fab387}
-            #novel-downloader-ui .status{margin-top:10px;padding:8px;background:#313244;border-radius:6px;font-size:12px;line-height:1.5;max-height:200px;overflow-y:auto;white-space:pre-wrap;font-family:monospace}
+            #novel-downloader-ui .status{margin-top:10px;padding:8px;background:#313244;border-radius:6px;font-size:12px;line-height:1.5;max-height:200px;overflow-y:auto;white-space:pre-wrap;}
             #novel-downloader-ui .progress-bar{height:4px;background:#45475a;border-radius:2px;margin-top:6px;overflow:hidden}
             #novel-downloader-ui .progress-bar-inner{height:100%;background:#a6e3a1;width:0%;transition:width 0.2s}
         </style>
