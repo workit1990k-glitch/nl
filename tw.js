@@ -3,21 +3,50 @@
 
     const CONFIG = {
         bookUrl: null,
-        requestDelay: 1000,
+        requestDelay: 5000,      // was 1000
         zipName: null,
+        rateLimitWait: 10000,    // wait 10s on HTTP 429
+        maxRateLimitRetries: 10, // retries before pausing for user
     };
 
     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
+    // Custom error so the chapter loop can detect a rate-limit pause.
+    class RateLimitPause extends Error {
+        constructor(url) {
+            super(`HTTP 429 for ${url} — paused`);
+            this.name = 'RateLimitPause';
+            this.url = url;
+        }
+    }
+
+    // Retry on HTTP 429: wait rateLimitWait ms and try again.
+    // After maxRateLimitRetries, throw RateLimitPause so the caller can pause.
+    const fetchWith429Retry = async (url) => {
+        let attempt = 0;
+        while (true) {
+            const resp = await fetch(url, { credentials: 'same-origin' });
+            if (resp.status === 429) {
+                attempt++;
+                if (attempt > CONFIG.maxRateLimitRetries) {
+                    throw new RateLimitPause(url);
+                }
+                console.warn(`[NovelDL] HTTP 429 for ${url} — waiting ${CONFIG.rateLimitWait}ms (retry ${attempt})`);
+                await sleep(CONFIG.rateLimitWait);
+                continue;
+            }
+            if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
+            return resp;
+        }
+    };
+
     const fetchDoc = async (url) => {
-        const resp = await fetch(url, { credentials: 'same-origin' });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
+        const resp = await fetchWith429Retry(url);
         return new DOMParser().parseFromString(await resp.text(), 'text/html');
     };
 
     const fetchBlob = async (url) => {
-        const resp = await fetch(url, { credentials: 'same-origin' });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
+        const resp = await fetchWith429Retry(url);
         return resp.blob();
     };
 
@@ -68,6 +97,8 @@
             #novel-downloader-ui button{margin-top:10px;padding:8px 16px;background:#89b4fa;color:#1e1e2e;border:none;border-radius:6px;font-weight:600;cursor:pointer;font-size:13px;width:100%}
             #novel-downloader-ui button:hover{background:#b4befe}
             #novel-downloader-ui button:disabled{background:#585b70;cursor:not-allowed}
+            #novel-downloader-ui button#nd-continue{display:none;background:#f9e2af}
+            #novel-downloader-ui button#nd-continue:hover{background:#fab387}
             #novel-downloader-ui .status{margin-top:10px;padding:8px;background:#313244;border-radius:6px;font-size:12px;line-height:1.5;max-height:200px;overflow-y:auto;white-space:pre-wrap;font-family:monospace}
             #novel-downloader-ui .progress-bar{height:4px;background:#45475a;border-radius:2px;margin-top:6px;overflow:hidden}
             #novel-downloader-ui .progress-bar-inner{height:100%;background:#a6e3a1;width:0%;transition:width 0.2s}
@@ -78,6 +109,7 @@
         <label>End chapter (blank = all):</label>
         <input type="number" id="nd-end" min="1" placeholder="all">
         <button id="nd-go">⬇️ Start Download</button>
+        <button id="nd-continue">▶️ Continue (retry failed)</button>
         <div class="status" id="nd-status">Ready.</div>
         <div class="progress-bar"><div class="progress-bar-inner" id="nd-progress"></div></div>
     `;
@@ -86,6 +118,7 @@
     const statusEl = box.querySelector('#nd-status');
     const progressEl = box.querySelector('#nd-progress');
     const goBtn = box.querySelector('#nd-go');
+    const continueBtn = box.querySelector('#nd-continue');
 
     const log = (msg) => { console.log('[NovelDL]', msg); statusEl.textContent = msg; };
     const appendLog = (msg) => { console.log('[NovelDL]', msg); statusEl.textContent += '\n' + msg; statusEl.scrollTop = statusEl.scrollHeight; };
@@ -153,18 +186,16 @@
         const before = document.querySelectorAll('#allchapter ul li a').length;
         log(`🔄 Clicking LoadMore() once (currently ${before} chapters)...`);
 
-        // Call once — use the page's own function if available, else click the button
         if (typeof window.LoadMore === 'function') {
             try { window.LoadMore(); } catch (e) { btn.click(); }
         } else {
             btn.click();
         }
 
-        // Wait until chapter count stops changing for a couple of polls (or timeout)
         let last = before;
         let stablePolls = 0;
         const start = Date.now();
-        const MAX_WAIT = 60000;   // 60s hard ceiling
+        const MAX_WAIT = 60000;
         while (Date.now() - start < MAX_WAIT) {
             await sleep(500);
             const now = document.querySelectorAll('#allchapter ul li a').length;
@@ -174,20 +205,112 @@
                 log(`🔄 Expanding: ${now} chapters...`);
             } else {
                 stablePolls++;
-                if (stablePolls >= 6) break;   // 3s of no change → assume done
+                if (stablePolls >= 6) break;
             }
         }
         appendLog(`✅ TOC expanded: ${before} → ${last} chapters.`);
     };
 
+    // ====== Persistent download state (survives pause/resume) ======
+    let resumeState = null; // { chapterData, mediaFiles, mainCoverPath, otherWorks, chaptersToFetch, startIndex, meta }
+    let isPaused = false;
+
+    // Helper: fetch one chapter (with 429 pause propagation).
+    const fetchChapter = async (ch) => {
+        try {
+            const chDoc = await fetchDoc(ch.url);
+            await sleep(CONFIG.requestDelay);
+            const h1 = chDoc.querySelector('.txtnav h1');
+            const chTitle = h1 ? cleanInline(h1.textContent) : ch.title;
+            const content = extractChapterText(chDoc.querySelector('#txtcontent0'));
+            return { num: ch.num, title: chTitle, url: ch.url, content };
+        } catch (err) {
+            if (err instanceof RateLimitPause) throw err;
+            return { num: ch.num, title: ch.title, url: ch.url, content: '', error: err.message };
+        }
+    };
+
+    // Core chapter loop; throws RateLimitPause on unrecoverable 429.
+    const runChapters = async (state, startIndex) => {
+        for (let i = startIndex; i < state.chaptersToFetch.length; i++) {
+            const ch = state.chaptersToFetch[i];
+            const pct = ((i + 1) / state.chaptersToFetch.length) * 100;
+            setProgress(pct);
+            log(`📄 [${i + 1}/${state.chaptersToFetch.length}] Ch.${ch.num}: ${ch.title}`);
+
+            let data;
+            try {
+                data = await fetchChapter(ch);
+            } catch (err) {
+                if (err instanceof RateLimitPause) {
+                    appendLog(`⏸️ Paused at Ch.${ch.num} — HTTP 429 persisted after retries.`);
+                    appendLog(`👉 Click "Continue (retry failed)" to resume.`);
+                    state.currentIndex = i; // resume from this chapter
+                    resumeState = state;
+                    isPaused = true;
+                    continueBtn.style.display = 'block';
+                    goBtn.disabled = false;
+                    return 'paused';
+                }
+                throw err;
+            }
+
+            // Replace or push into chapterData keyed by index
+            state.chapterData.push(data);
+            if (data.error) appendLog(`❌ Ch.${ch.num}: ${data.error}`);
+            else appendLog(`✅ Ch.${ch.num} (${data.content.length} chars)`);
+        }
+        return 'done';
+    };
+
+    // Finish: build JSON + ZIP and download.
+    const finalize = async (state) => {
+        setProgress(100);
+        const novelJson = {
+            novel: {
+                title: state.meta.title,
+                author: state.meta.author,
+                category: state.meta.category,
+                wordCount: state.meta.wordCount,
+                chapterCount: state.meta.chapterCount,
+                description: state.meta.description,
+                cover: state.mainCoverPath,
+                sourceUrl: state.meta.bookUrl
+            },
+            otherWorks: state.otherWorks,
+            chapters: state.chapterData
+        };
+
+        const jsonBytes = new TextEncoder().encode(JSON.stringify(novelJson, null, 2));
+        state.mediaFiles.push({ name: 'novel.json', data: jsonBytes });
+
+        log('📦 Creating ZIP...');
+        const zipBlob = await createZip(state.mediaFiles);
+        const zipName = CONFIG.zipName || sanitizeFilename(state.meta.title) + '.zip';
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(zipBlob);
+        a.download = zipName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        log(`✅ Done: "${zipName}"`);
+
+        resumeState = null;
+        isPaused = false;
+        continueBtn.style.display = 'none';
+    };
+
     // ====== MAIN ======
     const run = async () => {
         goBtn.disabled = true;
+        continueBtn.style.display = 'none';
+        resumeState = null;
+        isPaused = false;
         statusEl.textContent = 'Starting...';
         setProgress(0);
 
         try {
-            // 1. Determine book URL (handles /book/<id>.html, /book/<id>/index.html, /txt/<id>/...)
             let bookUrl = CONFIG.bookUrl;
             if (!bookUrl) {
                 const navLink = document.querySelector('div.booknav2 a[href*="/book/"]');
@@ -202,11 +325,9 @@
             if (!bookUrl) throw new Error('Could not determine book URL. Navigate to a book page first.');
             log(`📚 ${bookUrl}`);
 
-            // 2. ALWAYS fetch the book page for metadata (works from TOC page too)
             const bookDoc = await fetchDoc(bookUrl);
             await sleep(CONFIG.requestDelay);
 
-            // 3. Metadata
             let title = 'Unknown', author = 'Unknown', authorUrl = null,
                 category = 'Unknown', coverUrl = null, description = '',
                 wordCount = '', chapterCount = 0;
@@ -244,7 +365,6 @@
 
             log(`📖 ${title} | ✍️ ${author} | 📂 ${category}\n📊 ${wordCount} | 📑 ${chapterCount} chapters`);
 
-            // 4. Author page — other works
             let otherWorks = [];
             if (authorUrl) {
                 try {
@@ -286,7 +406,6 @@
                 }
             }
 
-            // 5. TOC — prefer live page (so the single LoadMore() expansion is captured)
             const onTocPage = /\/book\/\d+\/index\.html/.test(location.href);
 
             let chapterSource;
@@ -329,7 +448,6 @@
             allChapters.sort((a, b) => a.num - b.num);
             log(`📚 ${allChapters.length} chapters.`);
 
-            // 6. Range
             let startIdx = 0, endIdx = allChapters.length - 1;
             const s = parseInt(box.querySelector('#nd-start').value, 10);
             const e = parseInt(box.querySelector('#nd-end').value, 10);
@@ -340,7 +458,6 @@
             const chaptersToFetch = allChapters.slice(startIdx, endIdx + 1);
             log(`📥 ${chaptersToFetch[0].num}–${chaptersToFetch[chaptersToFetch.length - 1].num} (${chaptersToFetch.length})`);
 
-            // 7. Fetch chapters + media
             const chapterData = [];
             const mediaFiles = [];
 
@@ -353,6 +470,7 @@
                     mediaFiles.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
                     return name;
                 } catch (err) {
+                    if (err instanceof RateLimitPause) throw err;
                     appendLog(`⚠️ ${filename}: ${err.message}`);
                     return null;
                 }
@@ -370,67 +488,51 @@
                 }
             }
 
-            // 8. Chapters
-            for (let i = 0; i < chaptersToFetch.length; i++) {
-                const ch = chaptersToFetch[i];
-                setProgress(((i + 1) / chaptersToFetch.length) * 100);
-                log(`📄 [${i + 1}/${chaptersToFetch.length}] Ch.${ch.num}: ${ch.title}`);
-
-                try {
-                    const chDoc = await fetchDoc(ch.url);
-                    await sleep(CONFIG.requestDelay);
-                    const h1 = chDoc.querySelector('.txtnav h1');
-                    const chTitle = h1 ? cleanInline(h1.textContent) : ch.title;
-                    const content = extractChapterText(chDoc.querySelector('#txtcontent0'));
-                    chapterData.push({ num: ch.num, title: chTitle, url: ch.url, content });
-                    appendLog(`✅ Ch.${ch.num} (${content.length} chars)`);
-                } catch (err) {
-                    appendLog(`❌ Ch.${ch.num}: ${err.message}`);
-                    chapterData.push({ num: ch.num, title: ch.title, url: ch.url, content: '', error: err.message });
-                }
-            }
-
-            setProgress(100);
-
-            // 9. JSON
-            const novelJson = {
-                novel: {
-                    title,
-                    author,
-                    category,
-                    wordCount,
-                    chapterCount,
-                    description,
-                    cover: mainCoverPath,
-                    sourceUrl: bookUrl
-                },
+            const state = {
+                meta: { title, author, category, wordCount, chapterCount, description, bookUrl },
                 otherWorks,
-                chapters: chapterData
+                mainCoverPath,
+                chapterData,
+                mediaFiles,
+                chaptersToFetch,
+                currentIndex: 0,
             };
 
-            const jsonBytes = new TextEncoder().encode(JSON.stringify(novelJson, null, 2));
-            mediaFiles.push({ name: 'novel.json', data: jsonBytes });
+            const result = await runChapters(state, 0);
+            if (result === 'done') await finalize(state);
+        } catch (err) {
+            console.error('[NovelDL]', err);
+            appendLog(`❌ ${err.message}`);
+            goBtn.disabled = false;
+        }
+    };
 
-            // 10. ZIP
-            log('📦 Creating ZIP...');
-            const zipBlob = await createZip(mediaFiles);
-            const zipName = CONFIG.zipName || sanitizeFilename(title) + '.zip';
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(zipBlob);
-            a.download = zipName;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-            log(`✅ Done: "${zipName}"`);
+    // ====== CONTINUE: retry failed chapter(s) and resume ======
+    const continueRun = async () => {
+        if (!resumeState || !isPaused) return;
+        continueBtn.disabled = true;
+        goBtn.disabled = true;
+        isPaused = false;
+        appendLog('▶️ Resuming — retrying failed chapter...');
+
+        try {
+            // Drop any previously recorded failed entries from currentIndex onward
+            // (they were pushed with empty content / error), then re-fetch them.
+            const state = resumeState;
+            while (state.chapterData.length > state.currentIndex) state.chapterData.pop();
+
+            const result = await runChapters(state, state.currentIndex);
+            if (result === 'done') await finalize(state);
         } catch (err) {
             console.error('[NovelDL]', err);
             appendLog(`❌ ${err.message}`);
         } finally {
+            continueBtn.disabled = false;
             goBtn.disabled = false;
         }
     };
 
     goBtn.addEventListener('click', run);
+    continueBtn.addEventListener('click', continueRun);
     console.log('[NovelDL] UI injected.');
 })();
